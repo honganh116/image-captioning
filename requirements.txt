@@ -1,0 +1,9 @@
+torch>=2.0.0
+torchvision>=0.15.0
+underthesea>=6.8.0
+nltk>=3.8.1
+pycocoevalcap
+tqdm
+pillow
+numpy
+pyyaml
