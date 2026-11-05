@@ -31,3 +31,14 @@ class CNNEncoder(nn.Module):
         for c in list(self.resnet.children())[7:]:
             for param in c.parameters():
                 param.requires_grad = fine_tune
+
+
+if __name__ == "__main__":
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    encoder = CNNEncoder(embed_dim=512, fine_tune=False).to(device)
+    dummy_images = torch.randn(4, 3, 224, 224, device=device)
+    features = encoder(dummy_images)
+    print(f"Input shape : {dummy_images.shape}")
+    print(f"Output shape: {features.shape}")
+    assert features.shape == (4, 49, 512), f"Expected (4, 49, 512), got {features.shape}"
+    print("Sanity check CNNEncoder passed!")
