@@ -1,0 +1,28 @@
+data:
+  image_dir: "uit-viic/images"
+  annotations_path: "uit-viic/captions_train.json"
+  vocab_path: "outputs/vocab.pkl"
+  freq_threshold: 3
+  val_split: 0.1
+  batch_size: 32
+  num_workers: 2
+
+model:
+  embed_dim: 512
+  decoder_dim: 512
+  attention_dim: 256
+  fine_tune_encoder: false
+
+training:
+  epochs: 20
+  lr_encoder: 0.0001
+  lr_decoder: 0.0004
+  grad_clip: 5.0
+  checkpoint_path: "checkpoints/baseline_best.pt"
+  loss_plot_path: "outputs/baseline_loss_curve.png"
+
+wandb:
+  enabled: true
+  project: "vietnamese-image-captioning"
+  run_name: "baseline-resnet50-lstm"
+  mode: "online"

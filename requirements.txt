@@ -7,3 +7,5 @@ tqdm
 pillow
 numpy
 pyyaml
+wandb
+matplotlib

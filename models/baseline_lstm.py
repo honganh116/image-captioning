@@ -53,3 +53,57 @@ class LSTMDecoder(nn.Module):
             predictions[:, t, :] = preds
 
         return predictions
+
+    @torch.no_grad()
+    def generate(
+        self,
+        encoder_out: torch.Tensor,
+        sos_idx: int = 1,
+        eos_idx: int = 2,
+        max_len: int = 30,
+    ) -> tuple[list[int], list[torch.Tensor]]:
+        """Sinh câu chú thích ảnh bằng thuật toán Greedy Search kèm trọng số Attention."""
+        h, c = self.init_hidden_state(encoder_out)
+        word = torch.tensor([sos_idx], dtype=torch.long, device=encoder_out.device)
+
+        generated_tokens: list[int] = []
+        alphas: list[torch.Tensor] = []
+
+        for _ in range(max_len):
+            emb = self.embedding(word)
+            context, alpha = self.attention(encoder_out, h)
+            lstm_input = torch.cat([emb, context], dim=1)
+            h, c = self.lstm(lstm_input, (h, c))
+            logits = self.fc(h)
+            next_word = logits.argmax(dim=-1)
+
+            token_id = int(next_word.item())
+            if token_id == eos_idx:
+                break
+
+            generated_tokens.append(token_id)
+            alphas.append(alpha.squeeze(0).cpu())
+            word = next_word
+
+        return generated_tokens, alphas
+
+
+if __name__ == "__main__":
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    vocab_size = 1000
+    decoder = LSTMDecoder(
+        embed_dim=512,
+        decoder_dim=512,
+        vocab_size=vocab_size,
+        attention_dim=256,
+    ).to(device)
+
+    dummy_encoder_out = torch.randn(4, 49, 512, device=device)
+    dummy_captions = torch.randint(0, vocab_size, (4, 15), device=device)
+    outputs = decoder(dummy_encoder_out, dummy_captions)
+    print(f"Decoder output shape: {outputs.shape}")
+    assert outputs.shape == (4, 14, vocab_size)
+
+    tokens, attn_weights = decoder.generate(dummy_encoder_out[:1], sos_idx=1, eos_idx=2, max_len=10)
+    print(f"Generated token count: {len(tokens)}")
+    print("Sanity check LSTMDecoder passed!")
