@@ -1,6 +1,6 @@
 data:
-  image_dir: "uit-viic/images"
-  annotations_path: "uit-viic/captions_train.json"
+  image_dir: "data/uit-viic/images"
+  annotations_path: "data/uit-viic/captions_train.json"
   vocab_path: "outputs/vocab.pkl"
   freq_threshold: 3
   val_split: 0.1

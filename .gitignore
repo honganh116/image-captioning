@@ -8,3 +8,8 @@ data/
 outputs/
 .ipynb_checkpoints/
 .vscode/
+*.zip
+*.jpg
+*.jpeg
+*.png
+uit-viic/images/
