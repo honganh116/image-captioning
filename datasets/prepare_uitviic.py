@@ -92,11 +92,16 @@ def main():
     with ThreadPoolExecutor(max_workers=8) as pool:
         errors = [e for e in pool.map(fetch, jobs) if e]
 
+    available_files = {p.name for p in image_dir.glob("*.jpg")}
     for split, rows in flat.items():
+        valid_rows = [r for r in rows if r["image"] in available_files]
+        dropped = len(rows) - len(valid_rows)
+        if dropped > 0:
+            print(f"  [Cảnh báo] {split}: lược bỏ {dropped} caption do ảnh tải lỗi/chưa tồn tại.")
         with open(args.out / f"captions_{split}.json", "w", encoding="utf-8") as f:
-            json.dump(rows, f, ensure_ascii=False, indent=1)
+            json.dump(valid_rows, f, ensure_ascii=False, indent=1)
 
-    on_disk = len(list(image_dir.glob("*.jpg")))
+    on_disk = len(available_files)
     print(f"Xong: {on_disk}/{len(all_images)} ảnh trong {image_dir}")
     if errors:
         print(f"{len(errors)} ảnh tải lỗi, chạy lại lệnh để tải tiếp. Ví dụ: {errors[0]}")

@@ -164,12 +164,20 @@ def main():
         vocab.build_vocabulary([item["caption"] for item in annotations])
         vocab.save(vocab_path)
 
-    random.seed(42)
-    shuffled = annotations.copy()
-    random.shuffle(shuffled)
-    val_size = max(1, int(len(shuffled) * cfg["data"]["val_split"]))
-    val_ann = shuffled[:val_size]
-    train_ann = shuffled[val_size:]
+    val_ann_path = cfg["data"].get("val_annotations_path")
+    if val_ann_path and os.path.exists(val_ann_path):
+        with open(val_ann_path, "r", encoding="utf-8") as f:
+            val_ann = json.load(f)
+        train_ann = annotations
+    else:
+        # Nếu chưa có file val riêng, chia theo ID ảnh duy nhất để tránh rò rỉ dữ liệu
+        unique_images = list(dict.fromkeys(item["image"] for item in annotations))
+        random.seed(42)
+        random.shuffle(unique_images)
+        val_count = max(1, int(len(unique_images) * cfg["data"]["val_split"]))
+        val_images = set(unique_images[:val_count])
+        train_ann = [item for item in annotations if item["image"] not in val_images]
+        val_ann = [item for item in annotations if item["image"] in val_images]
 
     pad_idx = vocab.stoi["<pad>"]
     train_dataset = ImageCaptionDataset(cfg["data"]["image_dir"], train_ann, vocab)

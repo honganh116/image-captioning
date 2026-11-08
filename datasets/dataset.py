@@ -16,6 +16,16 @@ class ImageCaptionDataset(Dataset):
             transforms.ToTensor(),
             transforms.Normalize(mean=[0.485, 0.456, 0.406], std=[0.229, 0.224, 0.225])
         ])
+        # Tiền xử lý tách từ & số hóa 1 lần khi khởi tạo Dataset để tăng tốc DataLoader qua nhiều epoch
+        sos_id = self.vocab.stoi["<sos>"]
+        eos_id = self.vocab.stoi["<eos>"]
+        self.encoded_captions = [
+            torch.tensor(
+                [sos_id, *self.vocab.numericalize(item["caption"]), eos_id],
+                dtype=torch.long,
+            )
+            for item in self.annotations
+        ]
 
     def __len__(self):
         return len(self.annotations)
@@ -26,11 +36,7 @@ class ImageCaptionDataset(Dataset):
         image = Image.open(img_path).convert("RGB")
         image = self.transform(image)
 
-        tokens = [self.vocab.stoi["<sos>"]]
-        tokens.extend(self.vocab.numericalize(item["caption"]))
-        tokens.append(self.vocab.stoi["<eos>"])
-
-        return image, torch.tensor(tokens, dtype=torch.long)
+        return image, self.encoded_captions[index]
 
 class CollateFn:
     def __init__(self, pad_idx: int = 0):
