@@ -115,27 +115,62 @@ class TransformerDecoderModel(nn.Module):
 
 
 if __name__ == "__main__":
+    import os
+    import sys
+    sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
+    from models.encoder import CNNEncoder
+
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    batch_size = 4
+    seq_len = 15
     vocab_size = 1000
     embed_dim = 512
+    nhead = 8
+    num_layers = 4
+    dim_feedforward = 2048
+    pad_idx = 0
 
-    pe = PositionalEncoding(d_model=embed_dim)
-    dummy_emb = torch.zeros(4, 15, embed_dim)
-    pe_out = pe(dummy_emb)
-    print(f"PositionalEncoding shape : {pe_out.shape}")
-    assert pe_out.shape == (4, 15, embed_dim)
+    print(f"=== Sanity Check Tuần 2: Luồng Proposed (CNNEncoder + TransformerDecoder) trên {device} ===")
 
+    # 1. Khởi tạo CNNEncoder và TransformerDecoderModel
+    encoder = CNNEncoder(embed_dim=embed_dim, fine_tune=False).to(device)
     decoder = TransformerDecoderModel(
         vocab_size=vocab_size,
         embed_dim=embed_dim,
-        nhead=8,
-        num_layers=4,
-        dim_feedforward=2048,
+        nhead=nhead,
+        num_layers=num_layers,
+        dim_feedforward=dim_feedforward,
     ).to(device)
 
-    dummy_memory = torch.randn(4, 49, embed_dim, device=device)
-    dummy_tgt = torch.randint(1, vocab_size, (4, 14), device=device)
-    logits = decoder(memory=dummy_memory, tgt=dummy_tgt, pad_idx=0)
-    print(f"TransformerDecoder shape : {logits.shape}")
-    assert logits.shape == (4, 14, vocab_size)
-    print("Sanity check Week 1 TransformerDecoderModel passed!")
+    # 2. Tạo batch ảnh giả lập (4, 3, 224, 224) và captions (4, 15) có kèm padding
+    dummy_images = torch.randn(batch_size, 3, 224, 224, device=device)
+    dummy_captions = torch.randint(1, vocab_size, (batch_size, seq_len), device=device)
+    dummy_captions[:, 0] = 1   # <sos>
+    dummy_captions[-1, 10:] = pad_idx  # Giả lập padding ở câu cuối
+
+    # 3. Đưa ảnh qua CNNEncoder -> đặc trưng (4, 49, 512)
+    memory = encoder(dummy_images)
+    print(f"1. Input Images shape     : {dummy_images.shape}")
+    print(f"2. CNNEncoder Output shape: {memory.shape} (Expected: [{batch_size}, 49, {embed_dim}])")
+    assert memory.shape == (batch_size, 49, embed_dim)
+
+    # 4. Kiểm tra PositionalEncoding và Causal Mask
+    pe_out = decoder.pos_encoder(decoder.embedding(dummy_captions) * math.sqrt(embed_dim))
+    mask = decoder.generate_square_subsequent_mask(seq_len - 1, device)
+    print(f"3. PositionalEncoding     : {pe_out.shape} (Scaled by sqrt({embed_dim}))")
+    print(f"4. Causal Mask shape/dtype: {mask.shape}, {mask.dtype} (Upper triangular is True)")
+    assert mask.dtype == torch.bool
+
+    # 5. Đưa qua TransformerDecoder với Teacher Forcing
+    tgt_input = dummy_captions[:, :-1]
+    targets = dummy_captions[:, 1:]
+    logits = decoder(memory=memory, tgt=tgt_input, pad_idx=pad_idx)
+    print(f"5. Transformer Logits     : {logits.shape} (Expected: [{batch_size}, {seq_len - 1}, {vocab_size}])")
+    assert logits.shape == (batch_size, seq_len - 1, vocab_size)
+
+    # 6. Tính CrossEntropyLoss và lan truyền ngược
+    criterion = nn.CrossEntropyLoss(ignore_index=pad_idx)
+    loss = criterion(logits.reshape(-1, vocab_size), targets.reshape(-1))
+    loss.backward()
+    print(f"6. CrossEntropyLoss       : {loss.item():.4f} (Backward pass thành công!)")
+    print("[PASS] Sanity check luồng Proposed Tuần 2 hoàn tất 100%!")
