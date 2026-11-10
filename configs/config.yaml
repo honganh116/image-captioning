@@ -9,6 +9,36 @@ data:
   batch_size: 32
   num_workers: 2
 
+# Baseline (ResNet50 + LSTM Bahdanau Attention - TV2)
+baseline:
+  embed_dim: 512
+  decoder_dim: 512
+  attention_dim: 256
+  fine_tune_encoder: false
+  epochs: 20
+  lr_encoder: 0.0001
+  lr_decoder: 0.0004
+  grad_clip: 5.0
+  checkpoint_path: "checkpoints/baseline_best.pt"
+  loss_plot_path: "outputs/baseline_loss_curve.png"
+
+# Proposed Transformer Decoder Model (Pre-LN + Visual-PE - TV3)
+transformer:
+  embed_dim: 512
+  nhead: 8
+  num_layers: 4
+  dim_feedforward: 2048
+  dropout: 0.1
+  fine_tune_encoder: false
+  epochs: 20
+  lr_encoder: 0.00005
+  lr_decoder: 0.0002
+  weight_decay: 0.0001
+  grad_clip: 1.0
+  checkpoint_path: "checkpoints/transformer_best.pt"
+  loss_plot_path: "outputs/transformer_loss_curve.png"
+
+# Tương thích ngược với train_baseline.py cũ
 model:
   embed_dim: 512
   decoder_dim: 512
@@ -26,5 +56,5 @@ training:
 wandb:
   enabled: true
   project: "vietnamese-image-captioning"
-  run_name: "baseline-resnet50-lstm"
+  run_name: "transformer-decoder"
   mode: "online"

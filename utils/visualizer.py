@@ -9,6 +9,7 @@ def plot_loss_curves(
     train_losses: list[float],
     val_losses: list[float],
     save_path: str = "outputs/baseline_loss_curve.png",
+    title: str = "Training & Validation Loss",
 ) -> None:
     """Vẽ và lưu biểu đồ Train/Val Loss qua các epoch."""
     os.makedirs(os.path.dirname(save_path) or ".", exist_ok=True)
@@ -18,7 +19,7 @@ def plot_loss_curves(
     plt.plot(epochs, train_losses, marker="o", label="Train Loss")
     if val_losses:
         plt.plot(epochs, val_losses, marker="s", label="Val Loss")
-    plt.title("Training & Validation Loss (Baseline CNN + LSTM Attention)")
+    plt.title(title)
     plt.xlabel("Epoch")
     plt.ylabel("Cross-Entropy Loss")
     plt.grid(True, linestyle="--", alpha=0.5)
