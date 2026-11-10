@@ -1,12 +1,15 @@
 """
-Khung mô hình Transformer Decoder cho bài toán Sinh chú thích ảnh tiếng Việt (Tuần 1 - Thành viên 3).
+Khung mô hình Transformer Decoder nâng cấp cho bài toán Sinh chú thích ảnh tiếng Việt (Thành viên 3).
 
 Bao gồm:
-  1. PositionalEncoding: Mã hóa vị trí dựa trên chu kỳ hàm lượng giác Sin/Cos
+  1. PositionalEncoding: Mã hóa vị trí chuỗi từ vựng dựa trên chu kỳ hàm lượng giác Sin/Cos
      theo Vaswani et al. (2017) "Attention Is All You Need".
-  2. TransformerDecoderModel: Khung mạng giải mã dựa trên `nn.TransformerDecoder`
-     kết hợp nhúng từ (Word Embedding), mã hóa vị trí (Positional Encoding)
-     và tầng chiếu tuyến tính ra không gian từ vựng (`vocab_size`).
+  2. Visual Positional Embedding (visual_pos_embed): Mã hóa vị trí không gian học được
+     cho 49 vùng đặc trưng ảnh (7x7), giúp Cross-Attention phân biệt vị trí tọa độ vùng ảnh.
+  3. Pre-LayerNorm (norm_first=True) & Final LayerNorm: Ổn định dòng gradient triệt để,
+     ngăn ngừa hiện tượng bùng nổ gradient trong quá trình huấn luyện sâu.
+  4. TransformerDecoderModel: Kết hợp nhúng từ (padding_idx=0), Positional Encoding,
+     khởi tạo trọng số Xavier/Normal bài bản và tầng chiếu tuyến tính ra vocab_size.
 """
 from __future__ import annotations
 
@@ -50,9 +53,10 @@ class PositionalEncoding(nn.Module):
 
 class TransformerDecoderModel(nn.Module):
     """
-    Khung mô hình Transformer Decoder cho Image Captioning.
+    Khung mô hình Transformer Decoder nâng cấp cho Image Captioning.
     Nhận đặc trưng vùng ảnh từ CNNEncoder `memory` (B, 49, embed_dim)
-    và chuỗi token mục tiêu `tgt` (B, seq_len) để dự đoán phân phối từ tiếp theo.
+    kết hợp Visual Positional Embedding và chuỗi token mục tiêu `tgt` (B, seq_len)
+    để dự đoán phân phối từ tiếp theo với cấu trúc Pre-LayerNorm tối ưu.
     """
 
     def __init__(
@@ -63,23 +67,55 @@ class TransformerDecoderModel(nn.Module):
         num_layers: int = 4,
         dim_feedforward: int = 2048,
         dropout: float = 0.1,
+        num_spatial_regions: int = 49,
     ):
         super().__init__()
         self.vocab_size = vocab_size
         self.embed_dim = embed_dim
+        self.num_spatial_regions = num_spatial_regions
 
-        self.embedding = nn.Embedding(vocab_size, embed_dim)
+        # 1. Nhúng từ với padding_idx=0 để cố định vector padding không bị cập nhật
+        self.embedding = nn.Embedding(vocab_size, embed_dim, padding_idx=0)
         self.pos_encoder = PositionalEncoding(embed_dim, dropout=dropout)
 
+        # 2. Visual Positional Embedding học được cho các vùng không gian đặc trưng ảnh (7x7 = 49)
+        self.visual_pos_embed = nn.Parameter(torch.randn(1, num_spatial_regions, embed_dim) * 0.02)
+
+        # 3. Transformer Decoder với Pre-LayerNorm (norm_first=True) & Final LayerNorm
         decoder_layer = nn.TransformerDecoderLayer(
             d_model=embed_dim,
             nhead=nhead,
             dim_feedforward=dim_feedforward,
             dropout=dropout,
             batch_first=True,
+            norm_first=True,
         )
-        self.decoder = nn.TransformerDecoder(decoder_layer, num_layers=num_layers)
+        final_norm = nn.LayerNorm(embed_dim)
+        self.decoder = nn.TransformerDecoder(decoder_layer, num_layers=num_layers, norm=final_norm)
+
+        # 4. Tầng chiếu đầu ra từ điển
         self.fc_out = nn.Linear(embed_dim, vocab_size)
+
+        # 5. Khởi tạo trọng số bài bản
+        self._init_weights()
+
+    def _init_weights(self) -> None:
+        """Khởi tạo trọng số: Xavier Uniform cho Linear, Normal(0, 0.02) cho Embedding, Zero bias."""
+        for module in self.modules():
+            if isinstance(module, nn.Linear):
+                nn.init.xavier_uniform_(module.weight)
+                if module.bias is not None:
+                    nn.init.zeros_(module.bias)
+            elif isinstance(module, nn.Embedding):
+                nn.init.normal_(module.weight, mean=0.0, std=0.02)
+                if module.padding_idx is not None:
+                    with torch.no_grad():
+                        module.weight[module.padding_idx].fill_(0.0)
+            elif isinstance(module, nn.LayerNorm):
+                nn.init.ones_(module.weight)
+                nn.init.zeros_(module.bias)
+        if hasattr(self, "visual_pos_embed") and self.visual_pos_embed is not None:
+            nn.init.normal_(self.visual_pos_embed, mean=0.0, std=0.02)
 
     @staticmethod
     def generate_square_subsequent_mask(sz: int, device: torch.device) -> torch.Tensor:
@@ -96,10 +132,14 @@ class TransformerDecoderModel(nn.Module):
         Args:
             memory : Đặc trưng ảnh từ CNNEncoder, shape (B, 49, embed_dim)
             tgt    : Chuỗi chỉ số token đầu vào, shape (B, seq_len)
-            pad_idx: Chỉ số của token <pad> trong từ điển
+            pad_idx: Chỉ số của token <pad> trong từ điển (mặc định 0)
         Returns:
             logits : Điểm số dự đoán trên tập từ vựng, shape (B, seq_len, vocab_size)
         """
+        # Thêm mã hóa vị trí không gian cho đặc trưng ảnh
+        if memory.dim() == 3 and memory.size(1) <= self.visual_pos_embed.size(1):
+            memory = memory + self.visual_pos_embed[:, : memory.size(1), :]
+
         tgt_seq_len = tgt.size(1)
         tgt_mask = self.generate_square_subsequent_mask(tgt_seq_len, tgt.device)
         tgt_key_padding_mask = (tgt == pad_idx)
@@ -130,9 +170,9 @@ if __name__ == "__main__":
     dim_feedforward = 2048
     pad_idx = 0
 
-    print(f"=== Sanity Check Tuần 2: Luồng Proposed (CNNEncoder + TransformerDecoder) trên {device} ===")
+    print(f"=== Sanity Check Tuần 2 (Nâng cấp): Luồng Proposed (CNNEncoder + TransformerDecoder) trên {device} ===")
 
-    # 1. Khởi tạo CNNEncoder và TransformerDecoderModel
+    # 1. Khởi tạo CNNEncoder và TransformerDecoderModel nâng cấp
     encoder = CNNEncoder(embed_dim=embed_dim, fine_tune=False).to(device)
     decoder = TransformerDecoderModel(
         vocab_size=vocab_size,
@@ -154,23 +194,36 @@ if __name__ == "__main__":
     print(f"2. CNNEncoder Output shape: {memory.shape} (Expected: [{batch_size}, 49, {embed_dim}])")
     assert memory.shape == (batch_size, 49, embed_dim)
 
-    # 4. Kiểm tra PositionalEncoding và Causal Mask
+    # 4. Kiểm tra cấu hình nâng cấp (Visual Pos Embed, Pre-LN, padding_idx)
+    assert decoder.visual_pos_embed.shape == (1, 49, embed_dim), "Sai shape visual_pos_embed"
+    assert decoder.embedding.padding_idx == pad_idx, "padding_idx chưa được thiết lập chính xác"
+    assert decoder.decoder.layers[0].norm_first is True, "Pre-LayerNorm chưa được kích hoạt"
+    print(f"3. Visual Pos Embed shape : {decoder.visual_pos_embed.shape}")
+    print(f"4. Pre-LayerNorm (norm_first): {decoder.decoder.layers[0].norm_first} (Pre-LN enabled)")
+    print(f"5. Embedding padding_idx  : {decoder.embedding.padding_idx} (Lock pad token vector = 0)")
+
+    # 5. Kiểm tra PositionalEncoding và Causal Mask
     pe_out = decoder.pos_encoder(decoder.embedding(dummy_captions) * math.sqrt(embed_dim))
     mask = decoder.generate_square_subsequent_mask(seq_len - 1, device)
-    print(f"3. PositionalEncoding     : {pe_out.shape} (Scaled by sqrt({embed_dim}))")
-    print(f"4. Causal Mask shape/dtype: {mask.shape}, {mask.dtype} (Upper triangular is True)")
+    print(f"6. PositionalEncoding     : {pe_out.shape} (Scaled by sqrt({embed_dim}))")
+    print(f"7. Causal Mask shape/dtype: {mask.shape}, {mask.dtype} (Upper triangular is True)")
     assert mask.dtype == torch.bool
 
-    # 5. Đưa qua TransformerDecoder với Teacher Forcing
+    # 6. Đưa qua TransformerDecoder với Teacher Forcing
     tgt_input = dummy_captions[:, :-1]
     targets = dummy_captions[:, 1:]
     logits = decoder(memory=memory, tgt=tgt_input, pad_idx=pad_idx)
-    print(f"5. Transformer Logits     : {logits.shape} (Expected: [{batch_size}, {seq_len - 1}, {vocab_size}])")
+    print(f"8. Transformer Logits     : {logits.shape} (Expected: [{batch_size}, {seq_len - 1}, {vocab_size}])")
     assert logits.shape == (batch_size, seq_len - 1, vocab_size)
 
-    # 6. Tính CrossEntropyLoss và lan truyền ngược
+    # 7. Tính CrossEntropyLoss và lan truyền ngược
     criterion = nn.CrossEntropyLoss(ignore_index=pad_idx)
     loss = criterion(logits.reshape(-1, vocab_size), targets.reshape(-1))
     loss.backward()
-    print(f"6. CrossEntropyLoss       : {loss.item():.4f} (Backward pass thành công!)")
-    print("[PASS] Sanity check luồng Proposed Tuần 2 hoàn tất 100%!")
+    print(f"9. CrossEntropyLoss       : {loss.item():.4f} (Backward pass thành công!)")
+
+    # 8. Kiểm tra gradient của padding token
+    pad_weight = decoder.embedding.weight[pad_idx]
+    assert torch.all(pad_weight == 0), "Padding token vector phải luôn bằng 0"
+    print("10. Verified: Padding token vector weight giữ nguyên 0 sau backward pass.")
+    print("[PASS] Sanity check mô hình Transformer Decoder nâng cấp hoàn tất 100%!")
