@@ -165,12 +165,16 @@ def main():
         vocab.save(vocab_path)
 
     val_ann_path = cfg["data"].get("val_annotations_path")
+    val_ann = []
     if val_ann_path and os.path.exists(val_ann_path):
         with open(val_ann_path, "r", encoding="utf-8") as f:
             val_ann = json.load(f)
+
+    if val_ann:
         train_ann = annotations
     else:
-        # Nếu chưa có file val riêng, chia theo ID ảnh duy nhất để tránh rò rỉ dữ liệu
+        # Nếu chưa có file val riêng hoặc captions_val.json rỗng (chế độ --only-val2014),
+        # tự động chia theo ID ảnh duy nhất từ tập train để tránh rò rỉ dữ liệu
         unique_images = list(dict.fromkeys(item["image"] for item in annotations))
         random.seed(42)
         random.shuffle(unique_images)
