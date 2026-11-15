@@ -40,7 +40,7 @@ from datasets.vocab import Vocabulary
 from models.baseline_lstm import LSTMDecoder
 from models.encoder import CNNEncoder
 from utils.checkpoints import load_checkpoint, save_checkpoint
-from utils.visualizer import plot_loss_curves
+from utils.visualizer import plot_loss_curves, visualize_attention
 
 try:
     import wandb
@@ -194,8 +194,9 @@ def generate_sample_captions(
     device: torch.device,
     num_samples: int = 5,
     max_len: int = 25,
+    attention_dir: str | None = None,
 ) -> list[dict[str, Any]]:
-    """Sinh câu thử nghiệm bằng Greedy Search cho một số ảnh duy nhất."""
+    """Sinh câu thử nghiệm bằng Greedy Search và xuất bản đồ nhiệt Bahdanau Attention."""
     encoder.eval()
     decoder.eval()
 
@@ -217,17 +218,30 @@ def generate_sample_captions(
     sos_idx = vocab.stoi["<sos>"]
     eos_idx = vocab.stoi["<eos>"]
     results: list[dict[str, Any]] = []
+    if attention_dir:
+        os.makedirs(attention_dir, exist_ok=True)
 
     for idx, img_name in enumerate(sample_images):
         image_tensor, _ = dataset[idx]
         encoder_out = encoder(image_tensor.unsqueeze(0).to(device))
-        token_ids, _ = decoder.generate(encoder_out, sos_idx=sos_idx, eos_idx=eos_idx, max_len=max_len)
+        token_ids, alphas = decoder.generate(encoder_out, sos_idx=sos_idx, eos_idx=eos_idx, max_len=max_len)
         predicted = _decode_token_ids(token_ids, vocab)
+
+        attn_path = None
+        if attention_dir and alphas:
+            words = [vocab.itos.get(tid, "<unk>") for tid in token_ids]
+            stem = os.path.splitext(img_name)[0]
+            attn_path = os.path.join(attention_dir, f"attn_{idx + 1:02d}_{stem}.png")
+            img_full_path = os.path.join(image_dir, img_name)
+            if os.path.exists(img_full_path):
+                visualize_attention(img_full_path, words, alphas, save_path=attn_path)
+
         results.append({
             "image": img_name,
             "predicted_caption": predicted,
             "predicted_token_ids": token_ids,
             "ground_truths": refs_by_image[img_name],
+            "attention_map_path": attn_path,
         })
 
     return results
@@ -337,8 +351,10 @@ def main() -> None:
     parser.add_argument("--max-train-samples", type=int, default=None, help="Giới hạn số mẫu train (chạy thử tập nhỏ)")
     parser.add_argument("--max-val-samples", type=int, default=None, help="Giới hạn số mẫu val (chạy thử tập nhỏ)")
     parser.add_argument("--batch-size", type=int, default=None, help="Ghi đè batch_size trong config")
+    parser.add_argument("--fine-tune-encoder", action="store_true", help="Bật fine-tune layer4 của ResNet50 (Ablation)")
+    parser.add_argument("--checkpoint-path", type=str, default=None, help="Ghi đè đường dẫn lưu checkpoint")
     parser.add_argument("--evidence-dir", type=str, default="outputs/baseline_run", help="Thư mục lưu bằng chứng thực nghiệm")
-    parser.add_argument("--num-sample-captions", type=int, default=5, help="Số ảnh sinh thử caption từ best checkpoint")
+    parser.add_argument("--num-sample-captions", type=int, default=8, help="Số ảnh sinh thử caption & vẽ Attention Map từ best checkpoint")
     parser.add_argument("--mock-dataset", action="store_true", help="Chạy thử trên tập nhỏ giả lập khi chưa có dữ liệu thật")
     parser.add_argument("--wandb-mode", type=str, default=None, choices=["online", "offline", "disabled"])
     args = parser.parse_args()
@@ -352,6 +368,10 @@ def main() -> None:
         cfg["training"]["epochs"] = args.epochs
     if args.batch_size is not None:
         cfg["data"]["batch_size"] = args.batch_size
+    if args.fine_tune_encoder:
+        cfg["model"]["fine_tune_encoder"] = True
+    if args.checkpoint_path:
+        cfg["training"]["checkpoint_path"] = args.checkpoint_path
 
     if args.sanity_check:
         run_sanity_check(cfg, use_wandb=cfg["wandb"]["enabled"])
@@ -542,7 +562,8 @@ def main() -> None:
     ckpt = load_checkpoint(checkpoint_path, encoder, decoder, optimizer=optimizer, device=device)
     print(f"\n[Checkpoint Verify] Nạp lại '{checkpoint_path}' thành công (epoch={ckpt['epoch']}, val_loss={ckpt['val_loss']:.4f}).")
 
-    eval_source = val_ann if val_ann else train_ann
+    eval_source = test_ann if test_ann else (val_ann if val_ann else train_ann)
+    attention_dir = os.path.join(args.evidence_dir, "attention_maps")
     sample_captions = generate_sample_captions(
         encoder=encoder,
         decoder=decoder,
@@ -551,6 +572,7 @@ def main() -> None:
         vocab=vocab,
         device=device,
         num_samples=args.num_sample_captions,
+        attention_dir=attention_dir,
     )
 
     print("\n--- Caption sinh thử từ best checkpoint ---")
