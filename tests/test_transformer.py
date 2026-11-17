@@ -24,6 +24,7 @@ from datasets.vocab import Vocabulary
 from datasets.dataset import ImageCaptionDataset, CollateFn
 from models.encoder import CNNEncoder
 from models.transformer_dec import TransformerDecoderModel, PositionalEncoding
+from train_transformer import get_trainable_params
 
 
 def test_positional_encoding(device: torch.device) -> None:
@@ -190,6 +191,56 @@ def test_integration_with_dataloader(device: torch.device) -> None:
         )
 
 
+def test_optimizer_updates_encoder_projection_and_bn_frozen(device: torch.device) -> None:
+    """Kiểm tra optimizer của train_transformer cập nhật encoder.linear khi fine_tune=False và giữ BatchNorm đóng băng."""
+    encoder = CNNEncoder(embed_dim=128, fine_tune=False).to(device)
+    decoder = TransformerDecoderModel(
+        vocab_size=50,
+        embed_dim=128,
+        nhead=4,
+        num_layers=2,
+        dim_feedforward=256,
+    ).to(device)
+
+    encoder.train()
+    decoder.train()
+
+    for module in encoder.resnet.modules():
+        if isinstance(module, nn.BatchNorm2d):
+            assert not module.training, "BatchNorm2d của ResNet phải giữ trạng thái eval()"
+            for p in module.parameters():
+                assert not p.requires_grad, "Tham số BatchNorm2d phải có requires_grad=False"
+
+    trainable = get_trainable_params(encoder, decoder)
+    trainable_ids = {id(p) for p in trainable}
+    assert id(encoder.linear.weight) in trainable_ids
+    assert id(encoder.linear.bias) in trainable_ids
+    for p in encoder.resnet.parameters():
+        assert id(p) not in trainable_ids, "Không được đưa tham số ResNet đóng băng vào optimizer"
+
+    optimizer = torch.optim.AdamW(trainable, lr=1e-2, weight_decay=1e-4)
+    criterion = nn.CrossEntropyLoss(ignore_index=0)
+
+    weight_before = encoder.linear.weight.detach().clone()
+    images = torch.randn(2, 3, 224, 224, device=device)
+    captions = torch.randint(1, 50, (2, 8), device=device)
+
+    optimizer.zero_grad()
+    features = encoder(images)
+    logits = decoder(memory=features, tgt=captions[:, :-1], pad_idx=0)
+    loss = criterion(logits.reshape(-1, 50), captions[:, 1:].reshape(-1))
+    loss.backward()
+
+    assert encoder.linear.weight.grad is not None
+    assert encoder.linear.weight.grad.abs().sum().item() > 0.0
+    torch.nn.utils.clip_grad_norm_(trainable, max_norm=1.0)
+    optimizer.step()
+
+    weight_delta = (encoder.linear.weight.detach() - weight_before).abs().max().item()
+    assert weight_delta > 0.0, "encoder.linear.weight phải được cập nhật sau optimizer.step()"
+    print(f"[PASS] 6/6: Optimizer cập nhật encoder.linear khi fine_tune=False (delta={weight_delta:.6f}) & BatchNorm frozen")
+
+
 def main() -> None:
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     print(f"=== Chạy bộ kiểm thử Transformer Decoder nâng cấp (Tuần 2) trên {device} ===")
@@ -198,6 +249,7 @@ def main() -> None:
     test_causal_and_padding_mask(device)
     test_end_to_end_forward_and_loss(device)
     test_integration_with_dataloader(device)
+    test_optimizer_updates_encoder_projection_and_bn_frozen(device)
     print("=== TẤT CẢ KIỂM THỬ TUẦN 2 CỦA THÀNH VIÊN 3 ĐẠT [PASS] 100% ===")
 
 

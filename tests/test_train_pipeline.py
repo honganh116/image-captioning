@@ -25,7 +25,14 @@ from datasets.vocab import Vocabulary
 from datasets.dataset import ImageCaptionDataset, CollateFn
 from models.encoder import CNNEncoder
 from models.transformer_dec import TransformerDecoderModel
-from train_transformer import load_config, split_annotations_by_image, train_one_epoch, evaluate_loss
+from train_transformer import (
+    build_optimizer_param_groups,
+    evaluate_loss,
+    generate_sample_captions,
+    load_config,
+    split_annotations_by_image,
+    train_one_epoch,
+)
 from utils.checkpoints import save_checkpoint, load_checkpoint
 
 
@@ -123,7 +130,9 @@ def test_one_epoch_step_and_scheduler(device: torch.device) -> None:
         encoder = CNNEncoder(embed_dim=256, fine_tune=False).to(device)
         decoder = TransformerDecoderModel(vocab_size=len(vocab), embed_dim=256, nhead=4, num_layers=2, dim_feedforward=512).to(device)
 
-        optimizer = torch.optim.AdamW(decoder.parameters(), lr=1e-3)
+        proj_before = encoder.linear.weight.detach().clone()
+        param_groups = build_optimizer_param_groups(encoder, decoder, lr_decoder=1e-3, lr_encoder=5e-5)
+        optimizer = torch.optim.AdamW(param_groups)
         scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=5, eta_min=1e-5)
         criterion = nn.CrossEntropyLoss(ignore_index=pad_idx)
 
@@ -139,6 +148,13 @@ def test_one_epoch_step_and_scheduler(device: torch.device) -> None:
             pad_idx=pad_idx,
             grad_clip=1.0,
         )
+
+        # Đảm bảo encoder.linear được cập nhật và BatchNorm2d vẫn đóng băng
+        proj_delta = (encoder.linear.weight.detach() - proj_before).abs().max().item()
+        assert proj_delta > 0.0, "encoder.linear phải được cập nhật kể cả khi fine_tune=False"
+        for m in encoder.resnet.modules():
+            if isinstance(m, nn.BatchNorm2d):
+                assert not m.training, "BatchNorm2d phải giữ trạng thái eval()"
 
         initial_lr = optimizer.param_groups[0]["lr"]
         scheduler.step()
@@ -158,7 +174,10 @@ def test_one_epoch_step_and_scheduler(device: torch.device) -> None:
         assert train_loss > 0 and not torch.isnan(torch.tensor(train_loss))
         assert val_loss > 0 and not torch.isnan(torch.tensor(val_loss))
         assert next_lr <= initial_lr
-        print(f"[PASS] 4/5: Huấn luyện 1 epoch với AdamW & Cosine Annealing LR (Train Loss: {train_loss:.4f}, Val Loss: {val_loss:.4f})")
+        print(
+            f"[PASS] 4/6: Huấn luyện 1 epoch với AdamW (gồm encoder.linear, delta={proj_delta:.5f}) "
+            f"& Cosine Annealing LR (Train Loss: {train_loss:.4f}, Val Loss: {val_loss:.4f})"
+        )
 
 
 def test_save_and_load_checkpoint(device: torch.device) -> None:
@@ -194,7 +213,57 @@ def test_save_and_load_checkpoint(device: torch.device) -> None:
         p_orig = next(decoder.parameters())
         p_loaded = next(new_decoder.parameters())
         assert torch.allclose(p_orig, p_loaded), "Trọng số nạp lại từ checkpoint không khớp với ban đầu"
-        print("[PASS] 5/5: Lưu và nạp checkpoint (save_checkpoint / load_checkpoint) hoàn hảo 100%")
+        print("[PASS] 5/6: Lưu và nạp checkpoint (save_checkpoint / load_checkpoint) hoàn hảo 100%")
+
+
+def test_small_train_loss_decreases_and_generation(device: torch.device) -> None:
+    """Kiểm tra chạy thử tập nhỏ: loss giảm qua 4 epoch và sinh caption Greedy + Beam Search sau khi nạp checkpoint."""
+    torch.manual_seed(42)
+    with tempfile.TemporaryDirectory() as tmp_dir:
+        annotations = [
+            {"image": f"t_{i}.jpg", "caption": f"một bức ảnh thử nghiệm số {i} trên đường phố"}
+            for i in range(4)
+        ]
+        for i, item in enumerate(annotations):
+            Image.new("RGB", (224, 224), color=(80 + i * 30, 120, 160)).save(os.path.join(tmp_dir, item["image"]))
+
+        vocab = Vocabulary(freq_threshold=1)
+        vocab.build_vocabulary([item["caption"] for item in annotations])
+        pad_idx = vocab.stoi["<pad>"]
+
+        dataset = ImageCaptionDataset(tmp_dir, annotations, vocab)
+        loader = DataLoader(dataset, batch_size=4, shuffle=False, collate_fn=CollateFn(pad_idx=pad_idx))
+
+        encoder = CNNEncoder(embed_dim=128, fine_tune=False).to(device)
+        decoder = TransformerDecoderModel(
+            vocab_size=len(vocab), embed_dim=128, nhead=4, num_layers=2, dim_feedforward=256
+        ).to(device)
+
+        optimizer = torch.optim.AdamW(
+            build_optimizer_param_groups(encoder, decoder, lr_decoder=2e-3, lr_encoder=5e-5),
+            weight_decay=1e-4,
+        )
+        criterion = nn.CrossEntropyLoss(ignore_index=pad_idx)
+
+        losses = [
+            train_one_epoch(encoder, decoder, loader, criterion, optimizer, device, len(vocab), pad_idx, grad_clip=1.0)
+            for _ in range(4)
+        ]
+        assert losses[-1] < losses[0], f"Loss không giảm qua 4 epoch: {losses}"
+
+        ckpt_path = os.path.join(tmp_dir, "tf_small.pt")
+        save_checkpoint(ckpt_path, encoder, decoder, optimizer, epoch=4, val_loss=losses[-1], extra={"vocab_size": len(vocab)})
+
+        new_encoder = CNNEncoder(embed_dim=128, fine_tune=False).to(device)
+        new_decoder = TransformerDecoderModel(
+            vocab_size=len(vocab), embed_dim=128, nhead=4, num_layers=2, dim_feedforward=256
+        ).to(device)
+        load_checkpoint(ckpt_path, new_encoder, new_decoder, device=device)
+
+        samples = generate_sample_captions(new_encoder, new_decoder, annotations, tmp_dir, vocab, device, num_samples=2, beam_size=3)
+        assert len(samples) == 2
+        assert "predicted_greedy" in samples[0] and "predicted_beam" in samples[0]
+        print(f"[PASS] 6/6: Chạy thử tập nhỏ loss giảm ({losses[0]:.4f} -> {losses[-1]:.4f}) & sinh Greedy/Beam từ checkpoint")
 
 
 def main() -> None:
@@ -205,6 +274,7 @@ def main() -> None:
     test_generation_algorithms(device)
     test_one_epoch_step_and_scheduler(device)
     test_save_and_load_checkpoint(device)
+    test_small_train_loss_decreases_and_generation(device)
     print("=== TẤT CẢ KIỂM THỬ TUẦN 3 CỦA THÀNH VIÊN 3 ĐẠT [PASS] 100% ===")
 
 
