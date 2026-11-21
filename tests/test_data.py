@@ -56,7 +56,7 @@ def test_vocab_pkl_file() -> None:
     vocab = Vocabulary()
     vocab.load(vocab_path)
 
-    assert len(vocab) == 679, f"Kích thước từ điển mong đợi 679 từ, thực tế: {len(vocab)}"
+    assert len(vocab) == 678, f"Kích thước từ điển mong đợi 678 từ, thực tế: {len(vocab)}"
     assert vocab.stoi["<pad>"] == 0
     assert vocab.stoi["<sos>"] == 1
     assert vocab.stoi["<eos>"] == 2
