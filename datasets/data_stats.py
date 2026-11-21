@@ -17,6 +17,7 @@ from statistics import mean
 
 import yaml
 
+from datasets.verify_data import filter_existing_images
 from datasets.vocab import Vocabulary
 
 SPLIT_KEYS = {
@@ -33,6 +34,17 @@ def load_json(path: str) -> list[dict]:
 
 def split_stats(rows: list[dict], vocab: Vocabulary) -> dict:
     """Thống kê 1 tập: ảnh, caption, độ dài câu (theo token sau tách từ) và <unk>."""
+    if not rows:
+        return {
+            "num_images": 0,
+            "num_captions": 0,
+            "captions_per_image": {"mean": 0.0, "min": 0, "max": 0},
+            "caption_length": {"mean": 0.0, "min": 0, "max": 0},
+            "num_tokens": 0,
+            "unk_rate": 0.0,
+            "top_unk_words": [],
+        }
+
     per_image = Counter(r["image"] for r in rows)
     lengths, unk_tokens, total_tokens = [], Counter(), 0
     for r in rows:
@@ -42,13 +54,14 @@ def split_stats(rows: list[dict], vocab: Vocabulary) -> dict:
         unk_tokens.update(t for t in tokens if t not in vocab.stoi)
 
     caps = list(per_image.values())
+    unk_rate = round(sum(unk_tokens.values()) / total_tokens, 4) if total_tokens > 0 else 0.0
     return {
         "num_images": len(per_image),
         "num_captions": len(rows),
         "captions_per_image": {"mean": round(mean(caps), 2), "min": min(caps), "max": max(caps)},
         "caption_length": {"mean": round(mean(lengths), 2), "min": min(lengths), "max": max(lengths)},
         "num_tokens": total_tokens,
-        "unk_rate": round(sum(unk_tokens.values()) / total_tokens, 4),
+        "unk_rate": unk_rate,
         "top_unk_words": unk_tokens.most_common(15),
     }
 
@@ -81,13 +94,36 @@ def main() -> None:
     with open(args.config, encoding="utf-8") as f:
         cfg = yaml.safe_load(f)["data"]
 
+    vocab_path = cfg.get("vocab_path", "outputs/vocab.pkl")
+    if not os.path.exists(vocab_path):
+        raise FileNotFoundError(
+            f"Không tìm thấy từ điển '{vocab_path}'. Hãy chạy 'python -m datasets.build_vocab' trước."
+        )
     vocab = Vocabulary()
-    vocab.load(cfg["vocab_path"])
+    vocab.load(vocab_path)
+
+    image_dir = cfg.get("image_dir", "")
+    has_image_dir = bool(image_dir and os.path.isdir(image_dir))
 
     stats = {}
     for name, key in SPLIT_KEYS.items():
+        ann_path = cfg.get(key, "")
+        if not ann_path or not os.path.exists(ann_path):
+            print(f"[Bỏ qua] Không tìm thấy file cho tập '{name}' tại '{ann_path}'.")
+            continue
         print(f"Đang thống kê tập {name}...")
-        stats[name] = split_stats(load_json(cfg[key]), vocab)
+        rows = load_json(ann_path)
+        missing_count = 0
+        if has_image_dir and rows:
+            valid_rows, missing = filter_existing_images(rows, image_dir)
+            missing_count = len(missing)
+            rows = valid_rows
+        split_report = split_stats(rows, vocab)
+        split_report["missing_images"] = missing_count
+        stats[name] = split_report
+
+    if not stats:
+        raise FileNotFoundError("Không có file JSON chú thích nào tồn tại để thống kê.")
 
     os.makedirs(args.out_dir, exist_ok=True)
     report = {"vocab_size": len(vocab), "splits": stats}
@@ -99,6 +135,8 @@ def main() -> None:
 
     print("\n" + md)
     for name in ("val", "test"):
+        if name not in stats:
+            continue
         words = ", ".join(f"{w} ({n})" for w, n in stats[name]["top_unk_words"][:10])
         print(f"\nTừ <unk> hay gặp nhất ở {name}: {words}")
     print(f"\nĐã lưu: {args.out_dir}/data_stats.json và data_stats.md")

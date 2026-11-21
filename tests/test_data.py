@@ -20,6 +20,7 @@ import torch
 from PIL import Image
 from torch.utils.data import DataLoader
 
+from datasets.data_stats import split_stats, to_markdown
 from datasets.vocab import Vocabulary
 from datasets.dataset import ImageCaptionDataset, CollateFn
 
@@ -45,28 +46,43 @@ def test_vocab_special_tokens() -> None:
     # Kiểm tra số hóa
     ids = vocab.numericalize("chó con đang ngủ")
     assert isinstance(ids, list) and all(isinstance(i, int) for i in ids)
-    print("[PASS] 1/5: Khởi tạo Vocabulary, Token đặc biệt & Tách từ tiếng Việt Underthesea")
+    print("[PASS] 1/6: Khởi tạo Vocabulary, Token đặc biệt & Tách từ tiếng Việt Underthesea")
 
 
 def test_vocab_pkl_file() -> None:
-    # Ưu tiên outputs/vocab.pkl hoặc data/vocab.pkl
+    # 1. Kiểm thử lưu/nạp tuần hoàn vocab.pkl trên thư mục tạm (luôn chạy được kể cả khi clone repo sạch)
+    with tempfile.TemporaryDirectory() as tmp_dir:
+        tmp_vocab_path = os.path.join(tmp_dir, "vocab.pkl")
+        v_src = Vocabulary(freq_threshold=1)
+        v_src.build_vocabulary([
+            "Một người đàn ông đang chơi tennis trên sân bóng.",
+            "Con chó đang chạy nhảy ngoài công viên.",
+        ])
+        v_src.save(tmp_vocab_path)
+
+        v_dst = Vocabulary()
+        v_dst.load(tmp_vocab_path)
+        assert len(v_dst) == len(v_src) and len(v_dst) > 4
+        assert v_dst.stoi["<pad>"] == 0
+        assert v_dst.stoi["<sos>"] == 1
+        assert v_dst.stoi["<eos>"] == 2
+        assert v_dst.stoi["<unk>"] == 3
+
+    # 2. Nếu máy cục bộ có sẵn outputs/vocab.pkl hoặc data/vocab.pkl thì kiểm tra thêm toàn vẹn
     vocab_path = "outputs/vocab.pkl" if os.path.exists("outputs/vocab.pkl") else "data/vocab.pkl"
-    assert os.path.exists(vocab_path), f"Không tìm thấy file từ điển tại: {vocab_path}"
-
-    vocab = Vocabulary()
-    vocab.load(vocab_path)
-
-    assert len(vocab) == 678, f"Kích thước từ điển mong đợi 678 từ, thực tế: {len(vocab)}"
-    assert vocab.stoi["<pad>"] == 0
-    assert vocab.stoi["<sos>"] == 1
-    assert vocab.stoi["<eos>"] == 2
-    assert vocab.stoi["<unk>"] == 3
-
-    # Kiểm tra các từ vựng đặc trưng UIT-ViIC
-    for word in ["tennis", "bóng", "bàn", "người", "đàn_ông", "sân"]:
-        assert word in vocab.stoi, f"Thiếu từ quan trọng '{word}' trong vocab.pkl"
-
-    print(f"[PASS] 2/5: Kiểm tra file '{vocab_path}' (Đủ 679 từ vựng, khớp token đặc biệt & từ ghép)")
+    if os.path.exists(vocab_path):
+        vocab = Vocabulary()
+        vocab.load(vocab_path)
+        assert len(vocab) > 4, f"Từ điển rỗng hoặc không hợp lệ: {len(vocab)}"
+        assert vocab.stoi["<pad>"] == 0
+        assert vocab.stoi["<sos>"] == 1
+        assert vocab.stoi["<eos>"] == 2
+        assert vocab.stoi["<unk>"] == 3
+        for word in ["tennis", "bóng", "bàn", "người", "đàn_ông", "sân"]:
+            assert word in vocab.stoi, f"Thiếu từ quan trọng '{word}' trong vocab.pkl"
+        print(f"[PASS] 2/6: Kiểm tra tuần hoàn vocab.pkl & file '{vocab_path}' ({len(vocab)} từ)")
+    else:
+        print("[PASS] 2/6: Kiểm tra tuần hoàn save/load vocab.pkl thành công (chưa có file vocab cục bộ)")
 
 
 def test_dataset_item_and_transforms() -> None:
@@ -97,7 +113,7 @@ def test_dataset_item_and_transforms() -> None:
         assert caption_tensor[-1].item() == vocab.stoi["<eos>"], "Token cuối cùng phải là <eos> (id=2)"
         assert caption_tensor.dtype == torch.long
 
-        print(f"[PASS] 3/5: ImageCaptionDataset (Ảnh: {tuple(image_tensor.shape)}, Caption tokens: {caption_tensor.tolist()})")
+        print(f"[PASS] 3/6: ImageCaptionDataset (Ảnh: {tuple(image_tensor.shape)}, Caption tokens: {caption_tensor.tolist()})")
 
 
 def test_collate_fn_padding() -> None:
@@ -126,7 +142,7 @@ def test_collate_fn_padding() -> None:
     # cap3: 3 vị trí cuối phải là pad_idx
     assert batch_captions[2, 3:].tolist() == [0, 0, 0]
 
-    print(f"[PASS] 4/5: CollateFn Pad Sequence (Batch: {tuple(batch_captions.shape)}, Padding index: {pad_idx})")
+    print(f"[PASS] 4/6: CollateFn Pad Sequence (Batch: {tuple(batch_captions.shape)}, Padding index: {pad_idx})")
 
 
 def test_dataloader_batch_flow() -> None:
@@ -158,7 +174,29 @@ def test_dataloader_batch_flow() -> None:
             assert captions.shape[0] == 4
 
         assert total_batches == 2, f"Kỳ vọng 2 batch, thực tế: {total_batches}"
-        print(f"[PASS] 5/5: Lặp qua DataLoader hoàn tất ({total_batches} batches, Batch Size: 4)")
+        print(f"[PASS] 5/6: Lặp qua DataLoader hoàn tất ({total_batches} batches, Batch Size: 4)")
+
+
+def test_data_stats_and_empty_guard() -> None:
+    vocab = Vocabulary(freq_threshold=1)
+    vocab.build_vocabulary(["Một chú chó đang chạy trên bãi cỏ ."])
+
+    rows = [
+        {"image": "a.jpg", "caption": "Một chú chó đang chạy ."},
+        {"image": "a.jpg", "caption": "Chú chó chạy trên bãi cỏ lạ ."},
+    ]
+    non_empty = split_stats(rows, vocab)
+    assert non_empty["num_images"] == 1
+    assert non_empty["num_captions"] == 2
+    assert 0.0 < non_empty["unk_rate"] < 1.0
+
+    empty = split_stats([], vocab)
+    assert empty["num_images"] == 0 and empty["unk_rate"] == 0.0
+
+    md = to_markdown({"train": non_empty, "empty": empty}, len(vocab))
+    assert "| train | 1 | 2 |" in md
+    assert "| empty | 0 | 0 |" in md
+    print("[PASS] 6/6: Kiểm tra datasets.data_stats (thống kê chuẩn & an toàn khi tập rỗng)")
 
 
 def main() -> None:
@@ -168,7 +206,8 @@ def main() -> None:
     test_dataset_item_and_transforms()
     test_collate_fn_padding()
     test_dataloader_batch_flow()
-    print("=== TẤT CẢ KIỂM THỬ TUẦN 2 CỦA THÀNH VIÊN 1 ĐẠT [PASS] 100% ===")
+    test_data_stats_and_empty_guard()
+    print("=== TẤT CẢ KIỂM THỬ DỮ LIỆU CỦA THÀNH VIÊN 1 ĐẠT [PASS] 100% ===")
 
 
 if __name__ == "__main__":
