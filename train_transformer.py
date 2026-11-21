@@ -1,133 +1,545 @@
+"""
+Huấn luyện Transformer Decoder cho bài toán Chú thích ảnh tiếng Việt (Thành viên 3 - Tuần 3).
+
+Các điểm cải tiến chính:
+  1. Đọc cấu hình từ `configs/config.yaml` (mục `transformer` và `data`).
+  2. Kiểm tra ảnh tồn tại & phân chia Train/Val theo ID ảnh (`datasets.verify_data`)
+     để triệt tiêu rò rỉ dữ liệu (0% data leakage).
+  3. Huấn luyện bằng Teacher Forcing:
+       - tgt_input: bỏ <eos> cuối: [<sos>, w1, w2, ...]
+       - targets  : bỏ <sos> đầu : [w1, w2, ..., <eos>]
+  4. Tối ưu hóa AdamW (luôn cập nhật `encoder.linear` kể cả khi `fine_tune_encoder=False`),
+     Gradient Clipping trên toàn bộ tham số trainable và Cosine Annealing LR Scheduler.
+  5. Giữ toàn bộ `BatchNorm2d` trong ResNet-50 ở chế độ `eval()` đóng băng (từ `CNNEncoder`).
+  6. Lưu best checkpoint, xác thực nạp lại checkpoint (`load_checkpoint`), sinh caption thử nghiệm
+     bằng cả Greedy Search & Beam Search, và xuất trọn bộ bằng chứng thực nghiệm ra `outputs/transformer_run/`.
+
+Cách chạy:
+  - Sanity check  : python train_transformer.py --sanity-check
+  - Chạy thử mock : python train_transformer.py --mock-dataset --epochs 5 --wandb-mode disabled
+  - Huấn luyện    : python train_transformer.py --config configs/config.yaml
+"""
+from __future__ import annotations
+
+import argparse
 import os
+import tempfile
+import time
+from typing import Any
+
+os.environ.setdefault("MPLCONFIGDIR", "outputs/.matplotlib")
+
 import torch
 import torch.nn as nn
 from torch.utils.data import DataLoader
 from tqdm import tqdm
 
+from datasets.dataset import CollateFn, ImageCaptionDataset
+from datasets.verify_data import split_by_image
 from datasets.vocab import Vocabulary
-from datasets.dataset import ImageCaptionDataset, CollateFn
 from models.encoder import CNNEncoder
 from models.transformer_dec import TransformerDecoderModel
+from utils.checkpoints import load_checkpoint, save_checkpoint
+from utils.experiment import (
+    decode_token_ids,
+    load_config,
+    prepare_training_splits,
+    save_experimental_evidence,
+)
+from utils.visualizer import plot_loss_curves
 
-# ----------------- Cấu hình Siêu tham số -----------------
-CONFIG = {
-    "image_dir": "data/images",
-    "vocab_path": "vocab.pkl",
-    "embed_dim": 512,
-    "nhead": 8,
-    "num_layers": 4,
-    "dim_feedforward": 2048,
-    "batch_size": 32,
-    "num_epochs": 20,
-    "lr": 1e-4,
-    "fine_tune_encoder": False,
-    "checkpoint_dir": "outputs/checkpoints",
-    "device": "cuda" if torch.cuda.is_available() else "cpu"
-}
+try:
+    import wandb
+except ImportError:
+    wandb = None
 
-def get_trainable_params(encoder: CNNEncoder, decoder: TransformerDecoderModel):
+
+def split_annotations_by_image(
+    annotations: list[dict[str, str]],
+    val_split: float = 0.1,
+    seed: int = 42,
+) -> tuple[list[dict[str, str]], list[dict[str, str]]]:
+    """Phân chia train/val theo ID ảnh duy nhất để triệt tiêu rò rỉ dữ liệu."""
+    return split_by_image(annotations, val_split=val_split, seed=seed)
+
+
+def get_trainable_params(encoder: CNNEncoder, decoder: TransformerDecoderModel) -> list[nn.Parameter]:
     """Lấy toàn bộ tham số cần cập nhật của encoder (tối thiểu gồm encoder.linear) và decoder."""
     encoder_params = [p for p in encoder.parameters() if p.requires_grad]
     decoder_params = [p for p in decoder.parameters() if p.requires_grad]
     return encoder_params + decoder_params
 
 
-def train_epoch(encoder, decoder, dataloader, criterion, optimizer, device, pad_idx):
+def build_optimizer_param_groups(
+    encoder: CNNEncoder,
+    decoder: TransformerDecoderModel,
+    lr_decoder: float,
+    lr_encoder: float,
+) -> list[dict[str, Any]]:
+    """
+    Tạo danh sách parameter groups cho AdamW:
+      - decoder + encoder.linear (khởi tạo mới) dùng `lr_decoder`.
+      - encoder.resnet layer4 (khi fine_tune=True) dùng `lr_encoder`.
+    """
+    decoder_and_proj = [p for p in decoder.parameters() if p.requires_grad] + [
+        p for p in encoder.linear.parameters() if p.requires_grad
+    ]
+    param_groups: list[dict[str, Any]] = [{"params": decoder_and_proj, "lr": lr_decoder}]
+
+    resnet_trainable = [p for p in encoder.resnet.parameters() if p.requires_grad]
+    if resnet_trainable:
+        param_groups.append({"params": resnet_trainable, "lr": lr_encoder})
+    return param_groups
+
+
+def train_one_epoch(
+    encoder: CNNEncoder,
+    decoder: TransformerDecoderModel,
+    loader: DataLoader,
+    criterion: nn.Module,
+    optimizer: torch.optim.Optimizer,
+    device: torch.device,
+    vocab_size: int,
+    pad_idx: int,
+    grad_clip: float = 1.0,
+) -> float:
+    """Huấn luyện 1 epoch với Teacher Forcing."""
     encoder.train()
     decoder.train()
     total_loss = 0.0
     trainable_params = get_trainable_params(encoder, decoder)
 
-    progress_bar = tqdm(dataloader, desc="Training")
-    for images, captions in progress_bar:
+    for images, captions in tqdm(loader, desc="Train", leave=False):
         images = images.to(device)
         captions = captions.to(device)
 
-        # Teacher Forcing:
-        # tgt_input: bỏ token <eos> cuối: [<sos>, w1, w2, ...]
-        # targets: bỏ token <sos> đầu: [w1, w2, ..., <eos>]
         tgt_input = captions[:, :-1]
         targets = captions[:, 1:]
 
         optimizer.zero_grad()
 
-        # Trích xuất đặc trưng ảnh và giải mã Transformer
         features = encoder(images)
         logits = decoder(memory=features, tgt=tgt_input, pad_idx=pad_idx)
 
-        # Reshape để tính hàm mất mát Cross-Entropy
-        # logits: (B * seq_len, vocab_size), targets: (B * seq_len)
-        loss = criterion(logits.reshape(-1, logits.size(-1)), targets.reshape(-1))
-
+        loss = criterion(logits.reshape(-1, vocab_size), targets.reshape(-1))
         loss.backward()
-        torch.nn.utils.clip_grad_norm_(trainable_params, max_norm=1.0)
+
+        if grad_clip > 0 and trainable_params:
+            torch.nn.utils.clip_grad_norm_(trainable_params, max_norm=grad_clip)
+
         optimizer.step()
-
         total_loss += loss.item()
-        progress_bar.set_postfix({"loss": f"{loss.item():.4f}"})
 
-    return total_loss / len(dataloader)
+    return total_loss / max(1, len(loader))
 
-def main():
-    os.makedirs(CONFIG["checkpoint_dir"], exist_ok=True)
-    device = torch.device(CONFIG["device"])
 
-    # 1. Tải Vocabulary
-    vocab = Vocabulary()
-    vocab.load(CONFIG["vocab_path"])
-    vocab_size = len(vocab)
-    pad_idx = vocab.stoi["<pad>"]
+@torch.no_grad()
+def evaluate_loss(
+    encoder: CNNEncoder,
+    decoder: TransformerDecoderModel,
+    loader: DataLoader,
+    criterion: nn.Module,
+    device: torch.device,
+    vocab_size: int,
+    pad_idx: int,
+) -> float:
+    """Đánh giá Cross-Entropy Loss trên tập Validation."""
+    encoder.eval()
+    decoder.eval()
+    total_loss = 0.0
 
-    # 2. Chuẩn bị DataLoader (Giả định mock annotations mẫu để chạy kiểm thử)
-    # Thay dummy_annotations bằng dữ liệu parse từ UIT-ViIC/KTVIC
-    dummy_annotations = [{"image": "sample.jpg", "caption": "một người đang đi bộ"}]
+    for images, captions in tqdm(loader, desc="Val", leave=False):
+        images = images.to(device)
+        captions = captions.to(device)
+
+        tgt_input = captions[:, :-1]
+        targets = captions[:, 1:]
+
+        features = encoder(images)
+        logits = decoder(memory=features, tgt=tgt_input, pad_idx=pad_idx)
+
+        loss = criterion(logits.reshape(-1, vocab_size), targets.reshape(-1))
+        total_loss += loss.item()
+
+    return total_loss / max(1, len(loader))
+
+
+@torch.no_grad()
+def generate_sample_captions(
+    encoder: CNNEncoder,
+    decoder: TransformerDecoderModel,
+    annotations: list[dict[str, Any]],
+    image_dir: str,
+    vocab: Vocabulary,
+    device: torch.device,
+    num_samples: int = 5,
+    max_len: int = 25,
+    beam_size: int = 3,
+) -> list[dict[str, Any]]:
+    """Sinh caption thử nghiệm bằng cả Greedy Search và Beam Search cho một số ảnh duy nhất."""
+    encoder.eval()
+    decoder.eval()
+
+    refs_by_image: dict[str, list[str]] = {}
+    for row in annotations:
+        refs_by_image.setdefault(row["image"], []).append(row["caption"])
+
+    sample_images = list(refs_by_image.keys())[:num_samples]
+    if not sample_images:
+        return []
+
     dataset = ImageCaptionDataset(
-        image_dir=CONFIG["image_dir"],
-        annotations=dummy_annotations,
-        vocab=vocab
-    )
-    dataloader = DataLoader(
-        dataset,
-        batch_size=CONFIG["batch_size"],
-        shuffle=True,
-        collate_fn=CollateFn(pad_idx=pad_idx),
-        num_workers=0 if os.name == "nt" else 2
+        image_dir=image_dir,
+        annotations=[{"image": img_name, "caption": refs_by_image[img_name][0]} for img_name in sample_images],
+        vocab=vocab,
     )
 
-    # 3. Khởi tạo Mô hình
-    encoder = CNNEncoder(embed_dim=CONFIG["embed_dim"], fine_tune=CONFIG["fine_tune_encoder"]).to(device)
+    sos_idx = vocab.stoi["<sos>"]
+    eos_idx = vocab.stoi["<eos>"]
+    pad_idx = vocab.stoi["<pad>"]
+    results: list[dict[str, Any]] = []
+
+    for idx, img_name in enumerate(sample_images):
+        image_tensor, _ = dataset[idx]
+        features = encoder(image_tensor.unsqueeze(0).to(device))
+
+        greedy_ids = decoder.generate(
+            features, beam_size=1, sos_idx=sos_idx, eos_idx=eos_idx, pad_idx=pad_idx, max_len=max_len
+        )
+        beam_ids = decoder.generate(
+            features, beam_size=beam_size, sos_idx=sos_idx, eos_idx=eos_idx, pad_idx=pad_idx, max_len=max_len
+        )
+        results.append({
+            "image": img_name,
+            "predicted_greedy": decode_token_ids(greedy_ids, vocab),
+            "predicted_beam": decode_token_ids(beam_ids, vocab),
+            "greedy_token_ids": greedy_ids,
+            "beam_token_ids": beam_ids,
+            "ground_truths": refs_by_image[img_name],
+        })
+
+    return results
+
+
+def run_sanity_check(cfg: dict[str, Any], use_wandb: bool = False) -> None:
+    """Kiểm thử nhanh toàn bộ luồng Transformer (forward, backward, optimizer step, Greedy & Beam)."""
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    print(f"\n[Sanity Check] Bắt đầu kiểm thử luồng Transformer trên {device}...")
+
+    vocab_size = 500
+    embed_dim = 256
+    pad_idx = 0
+
+    encoder = CNNEncoder(embed_dim=embed_dim, fine_tune=False).to(device)
     decoder = TransformerDecoderModel(
         vocab_size=vocab_size,
-        embed_dim=CONFIG["embed_dim"],
-        nhead=CONFIG["nhead"],
-        num_layers=CONFIG["num_layers"],
-        dim_feedforward=CONFIG["dim_feedforward"]
+        embed_dim=embed_dim,
+        nhead=4,
+        num_layers=2,
+        dim_feedforward=512,
     ).to(device)
 
-    # 4. Optimizer & Loss
-    params = get_trainable_params(encoder, decoder)
-    optimizer = torch.optim.AdamW(params, lr=CONFIG["lr"], weight_decay=1e-4)
+    encoder.train()
+    decoder.train()
+    param_groups = build_optimizer_param_groups(encoder, decoder, lr_decoder=2e-4, lr_encoder=5e-5)
+    optimizer = torch.optim.AdamW(param_groups, weight_decay=1e-4)
+
+    dummy_images = torch.randn(4, 3, 224, 224, device=device)
+    dummy_captions = torch.randint(3, vocab_size, (4, 15), device=device)
+    dummy_captions[:, 0] = 1
+    dummy_captions[:, -1] = 2
+
+    optimizer.zero_grad()
+    features = encoder(dummy_images)
+    logits = decoder(memory=features, tgt=dummy_captions[:, :-1], pad_idx=pad_idx)
+
+    criterion = nn.CrossEntropyLoss(ignore_index=pad_idx)
+    loss = criterion(logits.reshape(-1, vocab_size), dummy_captions[:, 1:].reshape(-1))
+    loss.backward()
+    torch.nn.utils.clip_grad_norm_(get_trainable_params(encoder, decoder), max_norm=1.0)
+    optimizer.step()
+
+    print(f"[Sanity Check] Features shape : {features.shape} (Expected: [4, 49, {embed_dim}])")
+    print(f"[Sanity Check] Logits shape   : {logits.shape} (Expected: [4, 14, {vocab_size}])")
+    print(f"[Sanity Check] Dummy Loss     : {loss.item():.4f}")
+
+    encoder.eval()
+    decoder.eval()
+    single_mem = features[:1].detach()
+    greedy_res = decoder.generate(single_mem, beam_size=1, max_len=10)
+    beam_res = decoder.generate(single_mem, beam_size=3, max_len=10)
+    print(f"[Sanity Check] Greedy Gen tokens : {greedy_res}")
+    print(f"[Sanity Check] Beam-3 Gen tokens : {beam_res}")
+
+    if use_wandb and wandb is not None:
+        try:
+            wandb.init(
+                project=cfg.get("wandb", {}).get("project", "vietnamese-image-captioning"),
+                name="tv3-transformer-sanity-check",
+                mode="disabled",
+            )
+            wandb.log({"sanity_loss": loss.item()})
+            wandb.finish()
+            print("[Sanity Check] W&B integration check thành công.")
+        except Exception as e:
+            print(f"[Sanity Check] Bỏ qua kiểm thử W&B ({e}).")
+
+    print("[Sanity Check] ==> TOÀN BỘ KIỂM THỬ TRANSFORMER ĐẠT YÊU CẦU!\n")
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Huấn luyện Transformer Decoder Image Captioning (Tuần 3)")
+    parser.add_argument("--config", type=str, default="configs/config.yaml", help="Đường dẫn file config.yaml")
+    parser.add_argument("--sanity-check", action="store_true", help="Chạy sanity check nhanh với tensor giả lập")
+    parser.add_argument("--mock-dataset", action="store_true", help="Chạy kiểm thử trên dữ liệu giả lập")
+    parser.add_argument("--epochs", type=int, default=None, help="Ghi đè số epoch huấn luyện")
+    parser.add_argument("--max-train-samples", type=int, default=None, help="Giới hạn số mẫu train (chạy thử tập nhỏ)")
+    parser.add_argument("--max-val-samples", type=int, default=None, help="Giới hạn số mẫu val (chạy thử tập nhỏ)")
+    parser.add_argument("--batch-size", type=int, default=None, help="Ghi đè batch_size trong config")
+    parser.add_argument("--fine-tune-encoder", action="store_true", help="Bật fine-tune layer4 của ResNet50 (Ablation)")
+    parser.add_argument("--checkpoint-path", type=str, default=None, help="Ghi đè đường dẫn lưu checkpoint")
+    parser.add_argument("--beam-size", type=int, default=3, help="Kích thước beam khi sinh caption thử nghiệm")
+    parser.add_argument("--evidence-dir", type=str, default="outputs/transformer_run", help="Thư mục lưu bằng chứng thực nghiệm")
+    parser.add_argument("--num-sample-captions", type=int, default=5, help="Số ảnh sinh thử caption từ best checkpoint")
+    parser.add_argument("--wandb-mode", choices=["online", "offline", "disabled"], default="disabled")
+    args = parser.parse_args()
+
+    cfg = load_config(args.config)
+    t_cfg = cfg.setdefault("transformer", dict(cfg.get("model", {})))
+    data_cfg = cfg["data"]
+
+    cfg.setdefault("wandb", {})["mode"] = args.wandb_mode
+    if args.wandb_mode == "disabled":
+        cfg["wandb"]["enabled"] = False
+    if args.epochs is not None:
+        t_cfg["epochs"] = args.epochs
+    if args.batch_size is not None:
+        data_cfg["batch_size"] = args.batch_size
+    if args.fine_tune_encoder:
+        t_cfg["fine_tune_encoder"] = True
+    if args.checkpoint_path:
+        t_cfg["checkpoint_path"] = args.checkpoint_path
+
+    if args.sanity_check:
+        run_sanity_check(cfg, use_wandb=cfg["wandb"].get("enabled", False))
+        return
+
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    print(f"Thiết bị huấn luyện Transformer: {device}")
+
+    temp_mock_ctx = tempfile.TemporaryDirectory()
+    image_dir, train_ann, val_ann, vocab, data_report, using_mock = prepare_training_splits(
+        cfg=cfg,
+        temp_mock_dir=temp_mock_ctx.name,
+        max_train_samples=args.max_train_samples,
+        max_val_samples=args.max_val_samples,
+        allow_mock_fallback=args.mock_dataset,
+    )
+    if using_mock:
+        print("\n[CHẾ ĐỘ MOCK] Đang chạy luồng Transformer trên tập dữ liệu giả lập (0% data leakage).\n")
+
+    pad_idx = vocab.stoi["<pad>"]
+    vocab_size = len(vocab)
+
+    train_dataset = ImageCaptionDataset(image_dir, train_ann, vocab)
+    val_dataset = ImageCaptionDataset(image_dir, val_ann, vocab)
+
+    default_bs = 4 if using_mock else data_cfg.get("batch_size", 32)
+    batch_size = min(default_bs, max(1, len(train_dataset)))
+    num_workers = 0 if os.name == "nt" else data_cfg.get("num_workers", 2)
+
+    train_loader = DataLoader(
+        train_dataset,
+        batch_size=batch_size,
+        shuffle=True,
+        num_workers=num_workers,
+        collate_fn=CollateFn(pad_idx=pad_idx),
+    )
+    val_loader = DataLoader(
+        val_dataset,
+        batch_size=min(batch_size, max(1, len(val_dataset))),
+        shuffle=False,
+        num_workers=num_workers,
+        collate_fn=CollateFn(pad_idx=pad_idx),
+    )
+
+    embed_dim = t_cfg.get("embed_dim", 512)
+    encoder = CNNEncoder(
+        embed_dim=embed_dim,
+        fine_tune=t_cfg.get("fine_tune_encoder", False),
+    ).to(device)
+    decoder = TransformerDecoderModel(
+        vocab_size=vocab_size,
+        embed_dim=embed_dim,
+        nhead=t_cfg.get("nhead", 8),
+        num_layers=t_cfg.get("num_layers", 4),
+        dim_feedforward=t_cfg.get("dim_feedforward", 2048),
+        dropout=t_cfg.get("dropout", 0.1),
+    ).to(device)
+
+    lr_decoder = t_cfg.get("lr_decoder", t_cfg.get("lr", 2e-4))
+    lr_encoder = t_cfg.get("lr_encoder", 5e-5)
+    weight_decay = t_cfg.get("weight_decay", 1e-4)
+
+    param_groups = build_optimizer_param_groups(encoder, decoder, lr_decoder=lr_decoder, lr_encoder=lr_encoder)
+    optimizer = torch.optim.AdamW(param_groups, weight_decay=weight_decay)
+
+    epochs = t_cfg.get("epochs", 5 if using_mock else 20)
+    if using_mock and args.epochs is None:
+        epochs = 5
+    scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=max(1, epochs), eta_min=1e-6)
     criterion = nn.CrossEntropyLoss(ignore_index=pad_idx)
 
-    # 5. Vòng lặp huấn luyện
-    best_loss = float("inf")
-    for epoch in range(CONFIG["num_epochs"]):
-        print(f"\nEpoch [{epoch + 1}/{CONFIG['num_epochs']}]")
-        epoch_loss = train_epoch(encoder, decoder, dataloader, criterion, optimizer, device, pad_idx)
-        print(f"Epoch {epoch + 1} - Average Loss: {epoch_loss:.4f}")
+    total_params = sum(p.numel() for p in encoder.parameters()) + sum(p.numel() for p in decoder.parameters())
+    trainable_param_count = sum(p.numel() for p in get_trainable_params(encoder, decoder))
 
-        # Lưu checkpoint tối ưu
-        if epoch_loss < best_loss:
-            best_loss = epoch_loss
-            checkpoint_path = os.path.join(CONFIG["checkpoint_dir"], "transformer_best.pt")
-            torch.save({
-                "epoch": epoch + 1,
-                "encoder_state_dict": encoder.state_dict(),
-                "decoder_state_dict": decoder.state_dict(),
-                "optimizer_state_dict": optimizer.state_dict(),
-                "loss": best_loss,
-            }, checkpoint_path)
-            print(f"Checkpoint đã được lưu tại: {checkpoint_path}")
+    use_wandb = cfg.get("wandb", {}).get("enabled", False) and wandb is not None
+    if use_wandb:
+        try:
+            wandb.init(
+                project=cfg["wandb"].get("project", "vietnamese-image-captioning"),
+                name=cfg["wandb"].get("run_name", "transformer-decoder"),
+                config=cfg,
+                mode=cfg["wandb"].get("mode", "online"),
+            )
+        except Exception as exc:
+            print(f"[Cảnh báo] Không thể khởi tạo W&B ({exc}). Tiếp tục chạy không dùng W&B.")
+            use_wandb = False
+
+    grad_clip = t_cfg.get("grad_clip", 1.0)
+    checkpoint_path = t_cfg.get("checkpoint_path", "checkpoints/transformer_best.pt")
+    loss_plot_path = t_cfg.get("loss_plot_path", "outputs/transformer_loss_curve.png")
+
+    best_val_loss = float("inf")
+    train_losses: list[float] = []
+    val_losses: list[float] = []
+    history: list[dict[str, Any]] = []
+
+    print(f"\nBắt đầu huấn luyện Transformer Decoder trong {epochs} epoch...")
+    for epoch in range(1, epochs + 1):
+        t0 = time.time()
+        train_loss = train_one_epoch(
+            encoder=encoder,
+            decoder=decoder,
+            loader=train_loader,
+            criterion=criterion,
+            optimizer=optimizer,
+            device=device,
+            vocab_size=vocab_size,
+            pad_idx=pad_idx,
+            grad_clip=grad_clip,
+        )
+        val_loss = evaluate_loss(
+            encoder=encoder,
+            decoder=decoder,
+            loader=val_loader,
+            criterion=criterion,
+            device=device,
+            vocab_size=vocab_size,
+            pad_idx=pad_idx,
+        )
+        scheduler.step()
+        dt = time.time() - t0
+        current_lr = optimizer.param_groups[0]["lr"]
+
+        train_losses.append(train_loss)
+        val_losses.append(val_loss)
+        history.append({
+            "epoch": epoch,
+            "train_loss": round(train_loss, 6),
+            "val_loss": round(val_loss, 6),
+            "lr": round(current_lr, 8),
+            "epoch_time_sec": round(dt, 2),
+        })
+
+        print(
+            f"Epoch [{epoch:02d}/{epochs:02d}] - "
+            f"Train Loss: {train_loss:.4f} | Val Loss: {val_loss:.4f} | LR: {current_lr:.6f} ({dt:.1f}s)"
+        )
+
+        if use_wandb and wandb.run is not None:
+            wandb.log({"epoch": epoch, "train_loss": train_loss, "val_loss": val_loss, "lr": current_lr})
+
+        if val_loss < best_val_loss:
+            best_val_loss = val_loss
+            save_checkpoint(
+                path=checkpoint_path,
+                encoder=encoder,
+                decoder=decoder,
+                optimizer=optimizer,
+                epoch=epoch,
+                val_loss=val_loss,
+                extra={"model_type": "transformer", "vocab_size": vocab_size},
+            )
+            print(f"  ==> Đã lưu best checkpoint (val_loss: {val_loss:.4f}) vào: {checkpoint_path}")
+
+    # Vẽ biểu đồ loss
+    plot_loss_curves(
+        train_losses,
+        val_losses,
+        save_path=loss_plot_path,
+        title="Training & Validation Loss (Proposed CNN + Transformer Decoder)",
+    )
+    evidence_plot_path = os.path.join(args.evidence_dir, "loss_curve.png")
+    plot_loss_curves(
+        train_losses,
+        val_losses,
+        save_path=evidence_plot_path,
+        title="Training & Validation Loss (Proposed CNN + Transformer Decoder)",
+    )
+
+    # Xác thực nạp lại best checkpoint & sinh caption bằng Greedy + Beam Search
+    ckpt = load_checkpoint(checkpoint_path, encoder, decoder, optimizer=optimizer, device=device)
+    print(f"\n[Checkpoint Verify] Nạp lại '{checkpoint_path}' thành công (epoch={ckpt['epoch']}, val_loss={ckpt['val_loss']:.4f}).")
+
+    sample_captions = generate_sample_captions(
+        encoder=encoder,
+        decoder=decoder,
+        annotations=val_ann if val_ann else train_ann,
+        image_dir=image_dir,
+        vocab=vocab,
+        device=device,
+        num_samples=args.num_sample_captions,
+        beam_size=args.beam_size,
+    )
+
+    print("\n--- Caption sinh thử từ best checkpoint (Greedy vs Beam Search) ---")
+    for item in sample_captions:
+        print(f"  Ảnh: {item['image']}")
+        print(f"    Greedy Search : {item['predicted_greedy']}")
+        print(f"    Beam-{args.beam_size}        : {item['predicted_beam']}")
+        print(f"    Tham chiếu    : {item['ground_truths'][0]}")
+
+    model_stats = {
+        "model_type": "proposed_transformer",
+        "device": str(device),
+        "vocab_size": vocab_size,
+        "total_params": total_params,
+        "trainable_params": trainable_param_count,
+        "initial_train_loss": train_losses[0],
+        "final_train_loss": train_losses[-1],
+        "best_val_loss": best_val_loss,
+        "loss_reduced": train_losses[-1] < train_losses[0],
+        "beam_size": args.beam_size,
+        "mock_dataset": using_mock,
+    }
+    save_experimental_evidence(
+        evidence_dir=args.evidence_dir,
+        cfg=cfg,
+        data_report=data_report,
+        history=history,
+        checkpoint_path=checkpoint_path,
+        loss_plot_path=loss_plot_path,
+        sample_captions=sample_captions,
+        model_stats=model_stats,
+    )
+    print(f"\n[Bằng chứng thực nghiệm] Đã lưu đầy đủ tại: {args.evidence_dir}/")
+
+    if use_wandb and wandb.run is not None:
+        wandb.finish()
+    temp_mock_ctx.cleanup()
+    print("\n[THÀNH CÔNG] Hoàn tất chu trình huấn luyện Transformer Tuần 3!")
+
 
 if __name__ == "__main__":
     main()

@@ -16,6 +16,7 @@ from __future__ import annotations
 import math
 import torch
 import torch.nn as nn
+import torch.nn.functional as F
 
 
 class PositionalEncoding(nn.Module):
@@ -153,6 +154,149 @@ class TransformerDecoderModel(nn.Module):
         )
         return self.fc_out(out)
 
+    # ------------------------------------------------------------------ #
+    # Suy luận: Greedy Search (beam_size=1)
+    # ------------------------------------------------------------------ #
+    @torch.no_grad()
+    def generate_greedy(
+        self,
+        memory: torch.Tensor,
+        sos_idx: int = 1,
+        eos_idx: int = 2,
+        pad_idx: int = 0,
+        max_len: int = 30,
+    ) -> list[int]:
+        """
+        Sinh câu cho 1 ảnh (memory: 1 x 49 x embed_dim) bằng Greedy Search.
+        Trả về danh sách token_id (không bao gồm <sos> và <eos>).
+        """
+        if memory.dim() == 2:
+            memory = memory.unsqueeze(0)
+
+        device = memory.device
+        tokens = [sos_idx]
+
+        for _ in range(max_len):
+            tgt = torch.tensor([tokens], dtype=torch.long, device=device)
+            logits = self.forward(memory=memory, tgt=tgt, pad_idx=pad_idx)
+            next_token = int(logits[0, -1, :].argmax().item())
+
+            if next_token == eos_idx:
+                break
+            tokens.append(next_token)
+
+        return tokens[1:]
+
+    # ------------------------------------------------------------------ #
+    # Suy luận: Beam Search (beam_size > 1)
+    # ------------------------------------------------------------------ #
+    @torch.no_grad()
+    def generate_beam(
+        self,
+        memory: torch.Tensor,
+        beam_size: int = 3,
+        sos_idx: int = 1,
+        eos_idx: int = 2,
+        pad_idx: int = 0,
+        max_len: int = 30,
+        length_penalty_alpha: float = 0.7,
+    ) -> list[int]:
+        """
+        Sinh câu cho 1 ảnh bằng Beam Search kèm Length Penalty kiểu GNMT:
+          LP(L) = ((5 + L) / 6) ^ alpha
+          Score = cum_log_prob / LP(L)
+        Batch hóa toàn bộ k giả thuyết tại mỗi bước để chỉ tốn 1 lần gọi decoder.
+        """
+        if memory.dim() == 2:
+            memory = memory.unsqueeze(0)
+        device = memory.device
+
+        # Mỗi giả thuyết: (chuỗi token_ids, tổng log-prob)
+        beams: list[tuple[list[int], float]] = [([sos_idx], 0.0)]
+        completed: list[tuple[list[int], float]] = []
+
+        def length_penalty(length: int) -> float:
+            if length_penalty_alpha <= 0:
+                return 1.0
+            return ((5.0 + float(length)) / 6.0) ** length_penalty_alpha
+
+        for _ in range(max_len):
+            k = len(beams)
+            tgt_batch = torch.tensor([b[0] for b in beams], dtype=torch.long, device=device)
+            mem_batch = memory.expand(k, -1, -1)
+
+            logits = self.forward(memory=mem_batch, tgt=tgt_batch, pad_idx=pad_idx)
+            log_probs = F.log_softmax(logits[:, -1, :], dim=-1)
+
+            candidates: list[tuple[list[int], float]] = []
+            for i, (seq, cum_lp) in enumerate(beams):
+                topk_lp, topk_idx = torch.topk(log_probs[i], k=min(beam_size, self.vocab_size))
+                for lp, idx in zip(topk_lp.tolist(), topk_idx.tolist()):
+                    candidates.append((seq + [idx], cum_lp + lp))
+
+            candidates.sort(
+                key=lambda x: x[1] / length_penalty(len(x[0]) - 1),
+                reverse=True,
+            )
+
+            new_beams: list[tuple[list[int], float]] = []
+            for seq, cum_lp in candidates:
+                if seq[-1] == eos_idx:
+                    completed.append((seq, cum_lp))
+                    if len(completed) >= beam_size:
+                        break
+                else:
+                    new_beams.append((seq, cum_lp))
+                    if len(new_beams) == beam_size:
+                        break
+
+            if len(completed) >= beam_size or not new_beams:
+                break
+            beams = new_beams
+
+        all_candidates = completed if completed else beams
+        best_seq, _ = max(
+            all_candidates,
+            key=lambda x: x[1] / length_penalty(len(x[0]) - 1),
+        )
+
+        out = best_seq[1:]
+        if out and out[-1] == eos_idx:
+            out = out[:-1]
+        return out
+
+    # ------------------------------------------------------------------ #
+    # Interface chung tiện dụng
+    # ------------------------------------------------------------------ #
+    def generate(
+        self,
+        memory: torch.Tensor,
+        beam_size: int = 1,
+        sos_idx: int = 1,
+        eos_idx: int = 2,
+        pad_idx: int = 0,
+        max_len: int = 30,
+        length_penalty_alpha: float = 0.7,
+    ) -> list[int]:
+        """Tự động rẽ nhánh: beam_size=1 -> greedy, beam_size>1 -> beam search."""
+        if beam_size <= 1:
+            return self.generate_greedy(
+                memory=memory,
+                sos_idx=sos_idx,
+                eos_idx=eos_idx,
+                pad_idx=pad_idx,
+                max_len=max_len,
+            )
+        return self.generate_beam(
+            memory=memory,
+            beam_size=beam_size,
+            sos_idx=sos_idx,
+            eos_idx=eos_idx,
+            pad_idx=pad_idx,
+            max_len=max_len,
+            length_penalty_alpha=length_penalty_alpha,
+        )
+
 
 if __name__ == "__main__":
     import os
@@ -226,4 +370,13 @@ if __name__ == "__main__":
     pad_weight = decoder.embedding.weight[pad_idx]
     assert torch.all(pad_weight == 0), "Padding token vector phải luôn bằng 0"
     print("10. Verified: Padding token vector weight giữ nguyên 0 sau backward pass.")
+
+    # 9. Kiểm tra sinh câu (Greedy & Beam Search)
+    single_mem = memory[:1]
+    greedy_tokens = decoder.generate(single_mem, beam_size=1, max_len=10)
+    beam_tokens = decoder.generate(single_mem, beam_size=3, max_len=10)
+    print(f"11. Greedy Search generated {len(greedy_tokens)} tokens: {greedy_tokens}")
+    print(f"12. Beam Search (k=3) generated {len(beam_tokens)} tokens: {beam_tokens}")
+    assert isinstance(greedy_tokens, list) and isinstance(beam_tokens, list)
+
     print("[PASS] Sanity check mô hình Transformer Decoder nâng cấp hoàn tất 100%!")
