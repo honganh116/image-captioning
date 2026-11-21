@@ -58,6 +58,7 @@ def main():
         flat[split] = [
             {"image": f"{a['image_id']:012d}.jpg", "caption": a["caption"].strip()}
             for a in annotations
+            if len(a["caption"].split()) >= 3  # bỏ caption lỗi như "`", "]", "Ng"
         ]
 
     local = {i for i in all_images if (args.val2014 / f"COCO_val2014_{i:012d}.jpg").exists()}

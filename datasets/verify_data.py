@@ -239,13 +239,29 @@ def main() -> int:
     if args.strict:
         train_s = report["splits"]["train"]
         val_s = report["splits"]["val"]
+        test_s = report["splits"]["test"]
+        test_ok = test_s["num_captions"] == 0 or (
+            test_s["num_valid_captions"] > 0 and test_s["num_missing_images"] == 0
+        )
+        alt_vocab_mismatch = False
+        if vocab_info["exists"] and os.path.abspath(vocab_info["path"]) != os.path.abspath("data/vocab.pkl") and os.path.exists("data/vocab.pkl"):
+            alt_v = Vocabulary()
+            alt_v.load("data/vocab.pkl")
+            if len(alt_v) != vocab_info["size"]:
+                alt_vocab_mismatch = True
+                print(
+                    f"[Cảnh báo] Lệch kích thước giữa '{vocab_info['path']}' ({vocab_info['size']} từ) "
+                    f"và 'data/vocab.pkl' ({len(alt_v)} từ)!"
+                )
         ready = (
             report["is_disjoint_by_image"]
             and vocab_info["exists"]
+            and not alt_vocab_mismatch
             and train_s["num_valid_captions"] > 0
             and val_s["num_valid_captions"] > 0
             and train_s["num_missing_images"] == 0
             and val_s["num_missing_images"] == 0
+            and test_ok
         )
         if not ready:
             print("[STRICT FAIL] Dữ liệu chưa đạt điều kiện để huấn luyện chính thức.")
