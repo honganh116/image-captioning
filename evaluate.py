@@ -265,7 +265,9 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Đánh giá định lượng BLEU-1..4 & CIDEr-D (Tuần 4)")
     parser.add_argument("--config", type=str, default="configs/config.yaml")
     parser.add_argument("--baseline-ckpt", type=str, default=None, help="Đường dẫn checkpoint Baseline LSTM")
+    parser.add_argument("--baseline-finetune-ckpt", type=str, default=None, help="Checkpoint Baseline Ablation (fine-tune layer4)")
     parser.add_argument("--transformer-ckpt", type=str, default=None, help="Đường dẫn checkpoint Proposed Transformer")
+    parser.add_argument("--skip-transformer", action="store_true", help="Bỏ qua đánh giá Transformer")
     parser.add_argument("--split", type=str, default="test", choices=["test", "val"])
     parser.add_argument("--beam-sizes", type=int, nargs="+", default=[1, 3], help="Danh sách beam_size (1=Greedy)")
     parser.add_argument("--max-len", type=int, default=25)
@@ -293,7 +295,9 @@ def main() -> None:
         baseline_ckpt, transformer_ckpt = _prepare_mock_checkpoints(tmp_ctx.name, vocab, cfg, device)
     else:
         baseline_ckpt = args.baseline_ckpt or b_cfg.get("checkpoint_path", "checkpoints/baseline_best.pt")
-        transformer_ckpt = args.transformer_ckpt or t_cfg.get("checkpoint_path", "checkpoints/transformer_best.pt")
+        transformer_ckpt = None if args.skip_transformer else (
+            args.transformer_ckpt or t_cfg.get("checkpoint_path", "checkpoints/transformer_best.pt")
+        )
 
     image_names = list(refs_by_image.keys())
     eval_dataset = ImageCaptionDataset(
@@ -307,8 +311,15 @@ def main() -> None:
     results_rows: list[dict[str, Any]] = []
     predictions_by_model: dict[str, dict[str, str]] = {}
 
-    # 1. Đánh giá Baseline LSTM + Bahdanau Attention
-    if baseline_ckpt and os.path.exists(baseline_ckpt):
+    # 1. Đánh giá Baseline LSTM + Bahdanau Attention (và bản Ablation fine-tune nếu có)
+    baseline_specs = [("Baseline (CNN+LSTM Attn)", baseline_ckpt)]
+    if args.baseline_finetune_ckpt:
+        baseline_specs.append(("Baseline (Fine-tune)", args.baseline_finetune_ckpt))
+
+    for label, ckpt_path in baseline_specs:
+        if not (ckpt_path and os.path.exists(ckpt_path)):
+            print(f"[Bỏ qua] Không tìm thấy checkpoint Baseline tại '{ckpt_path}'.")
+            continue
         b_enc = CNNEncoder(embed_dim=b_cfg.get("embed_dim", 512), fine_tune=False).to(device)
         b_dec = LSTMDecoder(
             embed_dim=b_cfg.get("embed_dim", 512),
@@ -316,19 +327,18 @@ def main() -> None:
             vocab_size=vocab_size,
             attention_dim=b_cfg.get("attention_dim", 256),
         ).to(device)
-        load_checkpoint(baseline_ckpt, b_enc, b_dec, device=device)
+        load_checkpoint(ckpt_path, b_enc, b_dec, device=device)
 
         preds, latency_ms = _infer_baseline(b_enc, b_dec, eval_dataset, image_names, vocab, device, args.max_len)
         metrics = evaluate_captions(refs_by_image, preds, verify_pycocoevalcap=verify_coco)
         total_params = sum(p.numel() for p in b_enc.parameters()) + sum(p.numel() for p in b_dec.parameters())
-        label = "Baseline (CNN+LSTM Attn)"
         results_rows.append({"label": label, "latency_ms": latency_ms, "total_params": total_params, **metrics})
         predictions_by_model[label] = preds
-    else:
-        print(f"[Bỏ qua] Không tìm thấy checkpoint Baseline tại '{baseline_ckpt}'.")
 
     # 2. Đánh giá Proposed Transformer với Greedy & Beam Search
-    if transformer_ckpt and os.path.exists(transformer_ckpt):
+    if args.skip_transformer:
+        pass
+    elif transformer_ckpt and os.path.exists(transformer_ckpt):
         t_enc = CNNEncoder(embed_dim=t_cfg.get("embed_dim", 512), fine_tune=False).to(device)
         t_dec = TransformerDecoderModel(
             vocab_size=vocab_size,

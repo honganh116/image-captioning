@@ -296,6 +296,8 @@ def main() -> None:
     parser.add_argument("--max-train-samples", type=int, default=None, help="Giới hạn số mẫu train (chạy thử tập nhỏ)")
     parser.add_argument("--max-val-samples", type=int, default=None, help="Giới hạn số mẫu val (chạy thử tập nhỏ)")
     parser.add_argument("--batch-size", type=int, default=None, help="Ghi đè batch_size trong config")
+    parser.add_argument("--fine-tune-encoder", action="store_true", help="Bật fine-tune layer4 của ResNet50 (Ablation)")
+    parser.add_argument("--checkpoint-path", type=str, default=None, help="Ghi đè đường dẫn lưu checkpoint")
     parser.add_argument("--beam-size", type=int, default=3, help="Kích thước beam khi sinh caption thử nghiệm")
     parser.add_argument("--evidence-dir", type=str, default="outputs/transformer_run", help="Thư mục lưu bằng chứng thực nghiệm")
     parser.add_argument("--num-sample-captions", type=int, default=5, help="Số ảnh sinh thử caption từ best checkpoint")
@@ -313,6 +315,10 @@ def main() -> None:
         t_cfg["epochs"] = args.epochs
     if args.batch_size is not None:
         data_cfg["batch_size"] = args.batch_size
+    if args.fine_tune_encoder:
+        t_cfg["fine_tune_encoder"] = True
+    if args.checkpoint_path:
+        t_cfg["checkpoint_path"] = args.checkpoint_path
 
     if args.sanity_check:
         run_sanity_check(cfg, use_wandb=cfg["wandb"].get("enabled", False))
