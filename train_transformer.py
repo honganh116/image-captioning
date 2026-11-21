@@ -25,10 +25,18 @@ CONFIG = {
     "device": "cuda" if torch.cuda.is_available() else "cpu"
 }
 
+def get_trainable_params(encoder: CNNEncoder, decoder: TransformerDecoderModel):
+    """Lấy toàn bộ tham số cần cập nhật của encoder (tối thiểu gồm encoder.linear) và decoder."""
+    encoder_params = [p for p in encoder.parameters() if p.requires_grad]
+    decoder_params = [p for p in decoder.parameters() if p.requires_grad]
+    return encoder_params + decoder_params
+
+
 def train_epoch(encoder, decoder, dataloader, criterion, optimizer, device, pad_idx):
     encoder.train()
     decoder.train()
     total_loss = 0.0
+    trainable_params = get_trainable_params(encoder, decoder)
 
     progress_bar = tqdm(dataloader, desc="Training")
     for images, captions in progress_bar:
@@ -52,7 +60,7 @@ def train_epoch(encoder, decoder, dataloader, criterion, optimizer, device, pad_
         loss = criterion(logits.reshape(-1, logits.size(-1)), targets.reshape(-1))
 
         loss.backward()
-        torch.nn.utils.clip_grad_norm_(decoder.parameters(), max_norm=1.0)
+        torch.nn.utils.clip_grad_norm_(trainable_params, max_norm=1.0)
         optimizer.step()
 
         total_loss += loss.item()
@@ -83,7 +91,7 @@ def main():
         batch_size=CONFIG["batch_size"],
         shuffle=True,
         collate_fn=CollateFn(pad_idx=pad_idx),
-        num_workers=2
+        num_workers=0 if os.name == "nt" else 2
     )
 
     # 3. Khởi tạo Mô hình
@@ -97,10 +105,7 @@ def main():
     ).to(device)
 
     # 4. Optimizer & Loss
-    params = list(decoder.parameters())
-    if CONFIG["fine_tune_encoder"]:
-        params += list(encoder.parameters())
-    
+    params = get_trainable_params(encoder, decoder)
     optimizer = torch.optim.AdamW(params, lr=CONFIG["lr"], weight_decay=1e-4)
     criterion = nn.CrossEntropyLoss(ignore_index=pad_idx)
 
