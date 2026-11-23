@@ -1,8 +1,11 @@
 from __future__ import annotations
 
 import argparse
+import io
 import os
 import matplotlib.pyplot as plt
+from matplotlib.backends.backend_agg import FigureCanvasAgg as FigureCanvas
+from matplotlib.figure import Figure
 import numpy as np
 from PIL import Image
 import torch
@@ -33,42 +36,64 @@ def plot_loss_curves(
     plt.close()
 
 
-def visualize_attention(
-    image_path: str,
+def render_attention_image(
+    image: Image.Image,
     words: list[str],
     alphas: list[torch.Tensor],
-    save_path: str = "outputs/attention_map.png",
-) -> None:
-    """Trực quan hóa trọng số Bahdanau Attention (7x7) chồng lên ảnh gốc cho từng từ."""
-    os.makedirs(os.path.dirname(save_path) or ".", exist_ok=True)
-    image = Image.open(image_path).convert("RGB").resize((224, 224))
-
-    num_words = len(words)
+    dpi: int = 150,
+) -> Image.Image:
+    """
+    Vẽ lưới bản đồ nhiệt Bahdanau Attention (7x7) chồng lên ảnh PIL và trả về PIL.Image.
+    Dùng matplotlib Figure/FigureCanvasAgg độc lập để an toàn đa luồng trên Gradio Web Demo.
+    """
+    resized = image.convert("RGB").resize((224, 224))
+    pairs = list(zip(words, alphas))
+    num_words = len(pairs)
     cols = min(5, max(1, num_words + 1))
     rows = int(np.ceil((num_words + 1) / cols))
 
-    plt.figure(figsize=(cols * 3, rows * 3))
-    plt.subplot(rows, cols, 1)
-    plt.imshow(image)
-    plt.title("<start>")
-    plt.axis("off")
+    fig = Figure(figsize=(cols * 3, rows * 3), dpi=dpi)
+    FigureCanvas(fig)
 
-    for i, (word, alpha) in enumerate(zip(words, alphas)):
-        plt.subplot(rows, cols, i + 2)
-        plt.imshow(image)
+    ax0 = fig.add_subplot(rows, cols, 1)
+    ax0.imshow(resized)
+    ax0.set_title("<start>")
+    ax0.axis("off")
+
+    for i, (word, alpha) in enumerate(pairs):
+        ax = fig.add_subplot(rows, cols, i + 2)
+        ax.imshow(resized)
         attn_map = alpha.detach().cpu().view(7, 7).numpy()
         # Chuẩn hóa min-max về [0, 1] để làm nổi bật vùng ảnh được chú ý nhất ở mỗi bước sinh từ
         attn_norm = (attn_map - attn_map.min()) / (attn_map.max() - attn_map.min() + 1e-8)
         attn_img = Image.fromarray((attn_norm * 255).astype(np.uint8)).resize(
             (224, 224), resample=Image.Resampling.BILINEAR
         )
-        plt.imshow(attn_img, cmap="jet", alpha=0.45)
-        plt.title(word.replace("_", " "))
-        plt.axis("off")
+        ax.imshow(attn_img, cmap="jet", alpha=0.45)
+        ax.set_title(word.replace("_", " "))
+        ax.axis("off")
 
-    plt.tight_layout()
-    plt.savefig(save_path, dpi=150)
-    plt.close()
+    fig.tight_layout()
+    buf = io.BytesIO()
+    fig.savefig(buf, format="png", dpi=dpi)
+    buf.seek(0)
+    overlay = Image.open(buf).convert("RGB")
+    overlay.load()
+    buf.close()
+    return overlay
+
+
+def visualize_attention(
+    image_path: str,
+    words: list[str],
+    alphas: list[torch.Tensor],
+    save_path: str = "outputs/attention_map.png",
+) -> None:
+    """Trực quan hóa trọng số Bahdanau Attention (7x7) chồng lên ảnh gốc và lưu ra file PNG."""
+    os.makedirs(os.path.dirname(save_path) or ".", exist_ok=True)
+    image = Image.open(image_path).convert("RGB")
+    overlay = render_attention_image(image, words, alphas)
+    overlay.save(save_path)
 
 
 def main() -> None:
