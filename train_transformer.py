@@ -31,7 +31,9 @@ os.environ.setdefault("MPLCONFIGDIR", "outputs/.matplotlib")
 
 import torch
 import torch.nn as nn
-from torch.utils.data import DataLoader
+import torchvision.transforms as transforms
+from PIL import Image
+from torch.utils.data import DataLoader, Dataset
 from tqdm import tqdm
 
 from datasets.dataset import CollateFn, ImageCaptionDataset
@@ -61,6 +63,77 @@ def split_annotations_by_image(
 ) -> tuple[list[dict[str, str]], list[dict[str, str]]]:
     """Phân chia train/val theo ID ảnh duy nhất để triệt tiêu rò rỉ dữ liệu."""
     return split_by_image(annotations, val_split=val_split, seed=seed)
+
+
+class CachedFeatureDataset(Dataset):
+    """Dataset trả về cặp (đặc trưng ResNet-50 đã cache, caption token tensor) thay cho ảnh thô."""
+
+    def __init__(self, annotations: list[dict[str, Any]], feature_cache: dict[str, torch.Tensor], vocab: Vocabulary):
+        self.annotations = annotations
+        self.feature_cache = feature_cache
+        sos_id = vocab.stoi["<sos>"]
+        eos_id = vocab.stoi["<eos>"]
+        self.encoded_captions = [
+            torch.tensor([sos_id, *vocab.numericalize(item["caption"]), eos_id], dtype=torch.long)
+            for item in annotations
+        ]
+
+    def __len__(self) -> int:
+        return len(self.annotations)
+
+    def __getitem__(self, index: int) -> tuple[torch.Tensor, torch.Tensor]:
+        img_name = self.annotations[index]["image"]
+        return self.feature_cache[img_name].float(), self.encoded_captions[index]
+
+
+@torch.no_grad()
+def build_or_load_feature_cache(
+    encoder: CNNEncoder,
+    image_dir: str,
+    annotations: list[dict[str, Any]],
+    cache_path: str,
+    device: torch.device,
+    batch_size: int = 32,
+) -> dict[str, torch.Tensor]:
+    """
+    Trích xuất một lần đặc trưng (49, 2048) dạng float16 từ ResNet-50 đóng băng
+    cho toàn bộ ảnh duy nhất và lưu đĩa tái sử dụng qua nhiều epoch.
+    """
+    feature_cache: dict[str, torch.Tensor] = {}
+    if cache_path and os.path.exists(cache_path):
+        loaded = torch.load(cache_path, map_location="cpu", weights_only=True)
+        if isinstance(loaded, dict):
+            feature_cache.update(loaded)
+
+    unique_images = list(dict.fromkeys(row["image"] for row in annotations))
+    missing_images = [img for img in unique_images if img not in feature_cache]
+
+    if missing_images:
+        print(f"[Feature Cache] Đang trích xuất đặc trưng ResNet-50 cho {len(missing_images)} ảnh duy nhất...")
+        transform = transforms.Compose([
+            transforms.Resize((224, 224)),
+            transforms.ToTensor(),
+            transforms.Normalize(mean=[0.485, 0.456, 0.406], std=[0.229, 0.224, 0.225]),
+        ])
+        encoder.eval()
+        for start in tqdm(range(0, len(missing_images), batch_size), desc="Cache ResNet-50", leave=False):
+            batch_names = missing_images[start : start + batch_size]
+            imgs = torch.stack([
+                transform(Image.open(os.path.join(image_dir, name)).convert("RGB"))
+                for name in batch_names
+            ]).to(device)
+            spatial = encoder.extract_spatial_features(imgs).half().cpu()
+            for name, feat in zip(batch_names, spatial):
+                feature_cache[name] = feat
+
+        if cache_path:
+            os.makedirs(os.path.dirname(cache_path) or ".", exist_ok=True)
+            torch.save(feature_cache, cache_path)
+            print(f"[Feature Cache] Đã lưu {len(feature_cache)} vector đặc trưng tại: {cache_path}")
+    else:
+        print(f"[Feature Cache] Tái sử dụng {len(unique_images)} vector đặc trưng từ '{cache_path}'.")
+
+    return feature_cache
 
 
 def get_trainable_params(encoder: CNNEncoder, decoder: TransformerDecoderModel) -> list[nn.Parameter]:
@@ -298,6 +371,9 @@ def main() -> None:
     parser.add_argument("--batch-size", type=int, default=None, help="Ghi đè batch_size trong config")
     parser.add_argument("--fine-tune-encoder", action="store_true", help="Bật fine-tune layer4 của ResNet50 (Ablation)")
     parser.add_argument("--checkpoint-path", type=str, default=None, help="Ghi đè đường dẫn lưu checkpoint")
+    parser.add_argument("--cache-features", action="store_true", help="Cache đặc trưng ResNet-50 đóng băng để tăng tốc train")
+    parser.add_argument("--feature-cache-path", type=str, default="outputs/cache/resnet50_uitviic.pt", help="Đường dẫn cache đặc trưng")
+    parser.add_argument("--early-stopping", type=int, default=None, help="Dừng sớm nếu Val Loss không giảm sau N epoch")
     parser.add_argument("--beam-size", type=int, default=3, help="Kích thước beam khi sinh caption thử nghiệm")
     parser.add_argument("--evidence-dir", type=str, default="outputs/transformer_run", help="Thư mục lưu bằng chứng thực nghiệm")
     parser.add_argument("--num-sample-captions", type=int, default=5, help="Số ảnh sinh thử caption từ best checkpoint")
@@ -341,12 +417,43 @@ def main() -> None:
     pad_idx = vocab.stoi["<pad>"]
     vocab_size = len(vocab)
 
-    train_dataset = ImageCaptionDataset(image_dir, train_ann, vocab)
-    val_dataset = ImageCaptionDataset(image_dir, val_ann, vocab)
+    embed_dim = t_cfg.get("embed_dim", 512)
+    fine_tune_encoder = t_cfg.get("fine_tune_encoder", False)
+    encoder = CNNEncoder(
+        embed_dim=embed_dim,
+        fine_tune=fine_tune_encoder,
+    ).to(device)
+    decoder = TransformerDecoderModel(
+        vocab_size=vocab_size,
+        embed_dim=embed_dim,
+        nhead=t_cfg.get("nhead", 8),
+        num_layers=t_cfg.get("num_layers", 4),
+        dim_feedforward=t_cfg.get("dim_feedforward", 2048),
+        dropout=t_cfg.get("dropout", 0.1),
+    ).to(device)
+
+    use_feature_cache = bool(args.cache_features and not fine_tune_encoder)
+    if args.cache_features and fine_tune_encoder:
+        print("[Cảnh báo] Bỏ qua --cache-features vì đang bật fine_tune_encoder=True.")
+
+    if use_feature_cache:
+        cache_path = "" if using_mock else args.feature_cache_path
+        feature_cache = build_or_load_feature_cache(
+            encoder=encoder,
+            image_dir=image_dir,
+            annotations=train_ann + val_ann,
+            cache_path=cache_path,
+            device=device,
+        )
+        train_dataset: Dataset = CachedFeatureDataset(train_ann, feature_cache, vocab)
+        val_dataset: Dataset = CachedFeatureDataset(val_ann, feature_cache, vocab)
+    else:
+        train_dataset = ImageCaptionDataset(image_dir, train_ann, vocab)
+        val_dataset = ImageCaptionDataset(image_dir, val_ann, vocab)
 
     default_bs = 4 if using_mock else data_cfg.get("batch_size", 32)
     batch_size = min(default_bs, max(1, len(train_dataset)))
-    num_workers = 0 if os.name == "nt" else data_cfg.get("num_workers", 2)
+    num_workers = 0 if (os.name == "nt" or use_feature_cache) else data_cfg.get("num_workers", 2)
 
     train_loader = DataLoader(
         train_dataset,
@@ -362,20 +469,6 @@ def main() -> None:
         num_workers=num_workers,
         collate_fn=CollateFn(pad_idx=pad_idx),
     )
-
-    embed_dim = t_cfg.get("embed_dim", 512)
-    encoder = CNNEncoder(
-        embed_dim=embed_dim,
-        fine_tune=t_cfg.get("fine_tune_encoder", False),
-    ).to(device)
-    decoder = TransformerDecoderModel(
-        vocab_size=vocab_size,
-        embed_dim=embed_dim,
-        nhead=t_cfg.get("nhead", 8),
-        num_layers=t_cfg.get("num_layers", 4),
-        dim_feedforward=t_cfg.get("dim_feedforward", 2048),
-        dropout=t_cfg.get("dropout", 0.1),
-    ).to(device)
 
     lr_decoder = t_cfg.get("lr_decoder", t_cfg.get("lr", 2e-4))
     lr_encoder = t_cfg.get("lr_encoder", 5e-5)
@@ -411,11 +504,12 @@ def main() -> None:
     loss_plot_path = t_cfg.get("loss_plot_path", "outputs/transformer_loss_curve.png")
 
     best_val_loss = float("inf")
+    no_improve_epochs = 0
     train_losses: list[float] = []
     val_losses: list[float] = []
     history: list[dict[str, Any]] = []
 
-    print(f"\nBắt đầu huấn luyện Transformer Decoder trong {epochs} epoch...")
+    print(f"\nBắt đầu huấn luyện Transformer Decoder trong tối đa {epochs} epoch...")
     for epoch in range(1, epochs + 1):
         t0 = time.time()
         train_loss = train_one_epoch(
@@ -462,6 +556,7 @@ def main() -> None:
 
         if val_loss < best_val_loss:
             best_val_loss = val_loss
+            no_improve_epochs = 0
             save_checkpoint(
                 path=checkpoint_path,
                 encoder=encoder,
@@ -472,6 +567,11 @@ def main() -> None:
                 extra={"model_type": "transformer", "vocab_size": vocab_size},
             )
             print(f"  ==> Đã lưu best checkpoint (val_loss: {val_loss:.4f}) vào: {checkpoint_path}")
+        else:
+            no_improve_epochs += 1
+            if args.early_stopping and no_improve_epochs >= args.early_stopping:
+                print(f"  [Early Stopping] Val Loss không giảm sau {args.early_stopping} epoch liên tiếp. Dừng sớm tại epoch {epoch}.")
+                break
 
     # Vẽ biểu đồ loss
     plot_loss_curves(

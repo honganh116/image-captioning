@@ -19,17 +19,29 @@ class CNNEncoder(nn.Module):
         self._fine_tune = fine_tune
         self.fine_tune(fine_tune)
 
-    def forward(self, images: torch.Tensor) -> torch.Tensor:
-        # images: (B, 3, 224, 224)
+    def extract_spatial_features(self, images: torch.Tensor) -> torch.Tensor:
+        """Trích xuất bản đồ đặc trưng không gian (B, 49, 2048) từ ResNet-50."""
         if not self._fine_tune:
             with torch.no_grad():
                 features = self.resnet(images)  # (B, 2048, 7, 7)
         else:
             features = self.resnet(images)  # (B, 2048, 7, 7)
         features = features.permute(0, 2, 3, 1)  # (B, 7, 7, 2048)
-        features = features.view(features.size(0), -1, features.size(-1))  # (B, 49, 2048)
-        features = self.dropout(self.relu(self.linear(features)))  # (B, 49, embed_dim)
-        return features
+        return features.reshape(features.size(0), -1, features.size(-1))  # (B, 49, 2048)
+
+    def project_features(self, spatial_features: torch.Tensor) -> torch.Tensor:
+        """Chiếu đặc trưng (B, 49, 2048) xuống (B, 49, embed_dim) kèm ReLU & Dropout."""
+        return self.dropout(self.relu(self.linear(spatial_features)))
+
+    def forward(self, images_or_features: torch.Tensor) -> torch.Tensor:
+        # Nhận ảnh RGB (B, 3, 224, 224) hoặc đặc trưng ResNet-50 đã cache (B, 49, 2048)
+        if images_or_features.dim() == 4:
+            spatial_features = self.extract_spatial_features(images_or_features)
+        elif images_or_features.dim() == 3:
+            spatial_features = images_or_features
+        else:
+            raise ValueError(f"Đầu vào CNNEncoder phải có 3 hoặc 4 chiều, nhận {images_or_features.shape}")
+        return self.project_features(spatial_features)
 
     def fine_tune(self, fine_tune: bool = True):
         self._fine_tune = fine_tune

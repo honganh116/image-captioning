@@ -88,6 +88,7 @@ def _infer_transformer(
     device: torch.device,
     beam_size: int,
     max_len: int,
+    cached_encoded: list[torch.Tensor] | None = None,
 ) -> tuple[dict[str, str], float]:
     """Sinh câu từ Transformer Decoder (Greedy hoặc Beam Search) và đo độ trễ trung bình (ms/ảnh)."""
     encoder.eval()
@@ -99,8 +100,11 @@ def _infer_transformer(
     preds: dict[str, str] = {}
     start_t = time.perf_counter()
     for idx, img_name in enumerate(image_names):
-        image_tensor, _ = dataset[idx]
-        features = encoder(image_tensor.unsqueeze(0).to(device))
+        if cached_encoded is not None:
+            features = cached_encoded[idx]
+        else:
+            image_tensor, _ = dataset[idx]
+            features = encoder(image_tensor.unsqueeze(0).to(device))
         token_ids = decoder.generate(
             features,
             beam_size=beam_size,
@@ -350,10 +354,23 @@ def main() -> None:
         ).to(device)
         load_checkpoint(transformer_ckpt, t_enc, t_dec, device=device)
         total_params = sum(p.numel() for p in t_enc.parameters()) + sum(p.numel() for p in t_dec.parameters())
+        t_enc.eval()
+        with torch.no_grad():
+            t_cached_feats = [
+                t_enc(eval_dataset[i][0].unsqueeze(0).to(device)) for i in range(len(image_names))
+            ]
 
         for beam_k in args.beam_sizes:
             preds, latency_ms = _infer_transformer(
-                t_enc, t_dec, eval_dataset, image_names, vocab, device, beam_size=beam_k, max_len=args.max_len
+                t_enc,
+                t_dec,
+                eval_dataset,
+                image_names,
+                vocab,
+                device,
+                beam_size=beam_k,
+                max_len=args.max_len,
+                cached_encoded=t_cached_feats,
             )
             metrics = evaluate_captions(refs_by_image, preds, verify_pycocoevalcap=verify_coco)
             strat = "Greedy" if beam_k <= 1 else f"Beam-{beam_k}"
