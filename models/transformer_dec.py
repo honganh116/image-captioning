@@ -154,6 +154,68 @@ class TransformerDecoderModel(nn.Module):
         )
         return self.fc_out(out)
 
+    @torch.no_grad()
+    def extract_cross_attention(
+        self,
+        memory: torch.Tensor,
+        token_ids: list[int],
+        sos_idx: int = 1,
+        pad_idx: int = 0,
+    ) -> list[torch.Tensor]:
+        """
+        Trích xuất trọng số Multi-Head Cross-Attention (trung bình qua các head)
+        từ tầng giải mã Transformer cuối cùng cho từng từ đã sinh.
+
+        Args:
+            memory   : Đặc trưng ảnh (1, 49, embed_dim) hoặc (49, embed_dim)
+            token_ids: Danh sách token đã sinh [w_1, ..., w_T] (không gồm <sos>/<eos>)
+        Returns:
+            Danh sách T tensor kích thước (49,) biểu diễn trọng số chú ý lên lưới 7x7.
+        """
+        if not token_ids:
+            return []
+        if memory.dim() == 2:
+            memory = memory.unsqueeze(0)
+
+        device = memory.device
+        mem = memory
+        if mem.size(1) <= self.visual_pos_embed.size(1):
+            mem = mem + self.visual_pos_embed[:, : mem.size(1), :]
+
+        # Tại bước t, decoder nhận [<sos>, w_1, ..., w_{t-1}] để sinh ra w_t
+        inp_tokens = [sos_idx] + list(token_ids[:-1])
+        tgt = torch.tensor([inp_tokens], dtype=torch.long, device=device)
+        tgt_mask = self.generate_square_subsequent_mask(tgt.size(1), device)
+        tgt_key_padding_mask = (tgt == pad_idx)
+
+        x = self.pos_encoder(self.embedding(tgt) * math.sqrt(self.embed_dim))
+        layers = list(self.decoder.layers)
+        for layer in layers[:-1]:
+            x = layer(
+                x,
+                mem,
+                tgt_mask=tgt_mask,
+                tgt_key_padding_mask=tgt_key_padding_mask,
+            )
+
+        last = layers[-1]
+        if last.norm_first:
+            x = x + last._sa_block(last.norm1(x), tgt_mask, tgt_key_padding_mask)
+            q = last.norm2(x)
+        else:
+            x = last.norm1(x + last._sa_block(x, tgt_mask, tgt_key_padding_mask))
+            q = x
+
+        _, attn_weights = last.multihead_attn(
+            q,
+            mem,
+            mem,
+            need_weights=True,
+            average_attn_weights=True,
+        )
+        # attn_weights: (1, T, 49) -> list[Tensor(49,)]
+        return [attn_weights[0, t].detach().cpu() for t in range(attn_weights.size(1))]
+
     # ------------------------------------------------------------------ #
     # Suy luận: Greedy Search (beam_size=1)
     # ------------------------------------------------------------------ #

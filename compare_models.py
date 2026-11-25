@@ -23,17 +23,22 @@ from typing import Any
 
 os.environ.setdefault("MPLCONFIGDIR", "outputs/.matplotlib")
 
+import textwrap
+
 import torch
+from matplotlib.backends.backend_agg import FigureCanvasAgg as FigureCanvas
+from matplotlib.figure import Figure
 from PIL import Image
 
 from datasets.verify_data import filter_existing_images, load_annotations_safe
 from datasets.vocab import Vocabulary
-from models.baseline_inference import BaselinePredictor, get_image_transform
+from models.baseline_inference import BaselinePredictor
 from models.baseline_lstm import LSTMDecoder
 from models.encoder import CNNEncoder
 from models.transformer_dec import TransformerDecoderModel
-from utils.checkpoints import load_checkpoint, save_checkpoint
-from utils.experiment import create_mock_caption_dataset, decode_token_ids, load_config
+from models.transformer_inference import TransformerPredictor
+from utils.checkpoints import save_checkpoint
+from utils.experiment import create_mock_caption_dataset, load_config
 
 
 def _group_refs_by_image(annotations: list[dict[str, Any]]) -> dict[str, list[str]]:
@@ -43,41 +48,52 @@ def _group_refs_by_image(annotations: list[dict[str, Any]]) -> dict[str, list[st
     return refs
 
 
-def _run_transformer_on_image(
-    encoder: CNNEncoder,
-    decoder: TransformerDecoderModel,
+def _render_comparison_card(
     image: Image.Image,
-    vocab: Vocabulary,
-    device: torch.device,
-    beam_size: int = 3,
-    max_len: int = 25,
-) -> dict[str, Any]:
-    """Suy luận một ảnh qua nhánh Proposed Transformer (Greedy hoặc Beam Search)."""
-    transform = get_image_transform()
-    tensor = transform(image.convert("RGB")).unsqueeze(0).to(device)
-    sos_idx = vocab.stoi["<sos>"]
-    eos_idx = vocab.stoi["<eos>"]
-    pad_idx = vocab.stoi["<pad>"]
+    img_name: str,
+    refs: list[str],
+    baseline_res: dict[str, Any],
+    tf_greedy_res: dict[str, Any] | None,
+    tf_beam_res: dict[str, Any] | None,
+    save_path: str,
+) -> None:
+    """Vẽ thẻ ảnh so sánh trực quan (ảnh gốc + caption Baseline vs. Transformer + Ground Truth)."""
+    os.makedirs(os.path.dirname(save_path) or ".", exist_ok=True)
+    fig = Figure(figsize=(10.5, 4.4), dpi=140)
+    FigureCanvas(fig)
 
-    start_t = time.perf_counter()
-    with torch.no_grad():
-        memory = encoder(tensor)
-        token_ids = decoder.generate(
-            memory,
-            beam_size=beam_size,
-            sos_idx=sos_idx,
-            eos_idx=eos_idx,
-            pad_idx=pad_idx,
-            max_len=max_len,
-        )
-    latency_ms = (time.perf_counter() - start_t) * 1000.0
-    caption = decode_token_ids(token_ids, vocab)
-    return {
-        "caption": caption,
-        "num_tokens": len(token_ids),
-        "num_words": len(caption.split()),
-        "latency_ms": latency_ms,
-    }
+    ax_img = fig.add_axes([0.02, 0.08, 0.36, 0.84])
+    ax_img.imshow(image.convert("RGB"))
+    ax_img.set_title(img_name, fontsize=10, fontweight="bold")
+    ax_img.axis("off")
+
+    lines = [
+        f"Baseline (LSTM Attn | {baseline_res['latency_ms']:.1f} ms):",
+        f"  {baseline_res['caption']}",
+        "",
+    ]
+    if tf_greedy_res is not None:
+        lines.extend([
+            f"Transformer (Greedy | {tf_greedy_res['latency_ms']:.1f} ms):",
+            f"  {tf_greedy_res['caption']}",
+            "",
+        ])
+    if tf_beam_res is not None:
+        lines.extend([
+            f"Transformer ({tf_beam_res['strategy']} | {tf_beam_res['latency_ms']:.1f} ms):",
+            f"  {tf_beam_res['caption']}",
+            "",
+        ])
+    lines.append("Ground Truth (Tham chiếu):")
+    for idx, ref in enumerate(refs[:3], 1):
+        lines.append(f"  {idx}. {ref}")
+
+    wrapped = "\n".join(textwrap.fill(line, width=62, subsequent_indent="    ") for line in lines)
+    ax_txt = fig.add_axes([0.41, 0.06, 0.57, 0.88])
+    ax_txt.axis("off")
+    ax_txt.text(0.0, 0.98, wrapped, va="top", ha="left", fontsize=9.2, family="DejaVu Sans")
+
+    fig.savefig(save_path, dpi=140)
 
 
 def _prepare_mock_bundle(
@@ -143,13 +159,23 @@ def _write_markdown_report(records: list[dict[str, Any]], save_path: str) -> Non
             f"| Tốc độ: {b['latency_ms']:.1f} ms "
             f"| Attention Map: `{b['attention_map_path']}`"
         )
+        if "transformer_greedy" in rec:
+            tg = rec["transformer_greedy"]
+            lines.append(
+                f"- **Proposed Transformer (Greedy):** `{tg['caption']}` "
+                f"| Độ dài: {tg['num_words']} từ ({tg['num_tokens']} tokens) "
+                f"| Tốc độ: {tg['latency_ms']:.1f} ms"
+            )
         if "transformer" in rec:
             t = rec["transformer"]
+            tf_attn = f" | Cross-Attention: `{t['attention_map_path']}`" if t.get("attention_map_path") else ""
             lines.append(
                 f"- **Proposed Transformer ({t['strategy']}):** `{t['caption']}` "
                 f"| Độ dài: {t['num_words']} từ ({t['num_tokens']} tokens) "
-                f"| Tốc độ: {t['latency_ms']:.1f} ms"
+                f"| Tốc độ: {t['latency_ms']:.1f} ms{tf_attn}"
             )
+        if rec.get("comparison_card_path"):
+            lines.append(f"- **Thẻ so sánh trực quan:** `{rec['comparison_card_path']}`")
         lines.append("")
 
     with open(save_path, "w", encoding="utf-8") as f:
@@ -209,27 +235,21 @@ def main() -> None:
 
     # Nạp nhánh Baseline của Thành viên 2
     baseline_predictor = BaselinePredictor(config_path=cfg_path, checkpoint_path=b_ckpt, device=device)
-    vocab = baseline_predictor.vocab
 
     # Nạp nhánh Transformer của Thành viên 3 (nếu có checkpoint và không bỏ qua)
-    t_enc = t_dec = None
+    transformer_predictor = None
     if not args.skip_transformer and t_ckpt and os.path.exists(t_ckpt):
-        t_cfg = cfg.get("transformer", {})
-        t_enc = CNNEncoder(embed_dim=t_cfg.get("embed_dim", 512), fine_tune=False).to(device)
-        t_dec = TransformerDecoderModel(
-            vocab_size=len(vocab),
-            embed_dim=t_cfg.get("embed_dim", 512),
-            nhead=t_cfg.get("nhead", 8),
-            num_layers=t_cfg.get("num_layers", 4),
-            dim_feedforward=t_cfg.get("dim_feedforward", 2048),
-            dropout=t_cfg.get("dropout", 0.1),
-        ).to(device)
-        load_checkpoint(t_ckpt, t_enc, t_dec, device=device)
-        t_enc.eval()
-        t_dec.eval()
+        transformer_predictor = TransformerPredictor(
+            config_path=cfg_path, checkpoint_path=t_ckpt, device=device
+        )
 
     attn_dir = os.path.join(args.output_dir, "attention_maps")
+    tf_attn_dir = os.path.join(args.output_dir, "transformer_attention_maps")
+    cards_dir = os.path.join(args.output_dir, "comparison_cards")
     os.makedirs(attn_dir, exist_ok=True)
+    os.makedirs(cards_dir, exist_ok=True)
+    if transformer_predictor is not None:
+        os.makedirs(tf_attn_dir, exist_ok=True)
     records: list[dict[str, Any]] = []
 
     print(f"\n=== SO SÁNH SONG SONG ({len(selected_images)} ảnh | split={args.split} | device={device}) ===")
@@ -265,25 +285,50 @@ def main() -> None:
             f"tốc độ: {b_res['latency_ms']:.1f} ms | heatmap: {attn_path})"
         )
 
-        # 2. Chạy nhánh Transformer (TV3) nếu sẵn sàng
-        if t_enc is not None and t_dec is not None:
-            t_res = _run_transformer_on_image(
-                t_enc, t_dec, pil_img, vocab, device, beam_size=args.beam_size, max_len=args.max_len
+        # 2. Chạy nhánh Transformer (TV3): Greedy + Beam Search kèm Cross-Attention
+        tf_greedy_res = None
+        tf_beam_res = None
+        if transformer_predictor is not None:
+            if args.beam_size > 1:
+                tf_greedy_res = transformer_predictor.predict_with_details(
+                    pil_img, beam_size=1, max_len=args.max_len, render_attention=False
+                )
+                record["transformer_greedy"] = {
+                    "strategy": "Greedy",
+                    "caption": tf_greedy_res["caption"],
+                    "num_tokens": tf_greedy_res["num_tokens"],
+                    "num_words": tf_greedy_res["num_words"],
+                    "latency_ms": round(tf_greedy_res["latency_ms"], 2),
+                }
+                print(
+                    f"  TF Greedy : {tf_greedy_res['caption']} "
+                    f"(độ dài: {tf_greedy_res['num_words']} từ / {tf_greedy_res['num_tokens']} tokens | "
+                    f"tốc độ: {tf_greedy_res['latency_ms']:.1f} ms)"
+                )
+
+            tf_beam_res = transformer_predictor.predict_with_details(
+                pil_img, beam_size=args.beam_size, max_len=args.max_len, render_attention=True
             )
-            strat = "Greedy" if args.beam_size <= 1 else f"Beam-{args.beam_size}"
+            tf_attn_path = os.path.join(tf_attn_dir, f"tf_attn_{idx:02d}_{stem}.png")
+            if tf_beam_res["attention_image"] is not None:
+                tf_beam_res["attention_image"].save(tf_attn_path)
             record["transformer"] = {
-                "strategy": strat,
-                "caption": t_res["caption"],
-                "num_tokens": t_res["num_tokens"],
-                "num_words": t_res["num_words"],
-                "latency_ms": round(t_res["latency_ms"], 2),
+                "strategy": tf_beam_res["strategy"],
+                "caption": tf_beam_res["caption"],
+                "num_tokens": tf_beam_res["num_tokens"],
+                "num_words": tf_beam_res["num_words"],
+                "latency_ms": round(tf_beam_res["latency_ms"], 2),
+                "attention_map_path": tf_attn_path,
             }
             print(
-                f"  Transform.: {t_res['caption']} "
-                f"(độ dài: {t_res['num_words']} từ / {t_res['num_tokens']} tokens | "
-                f"tốc độ: {t_res['latency_ms']:.1f} ms | {strat})"
+                f"  Transform.: {tf_beam_res['caption']} "
+                f"(độ dài: {tf_beam_res['num_words']} từ / {tf_beam_res['num_tokens']} tokens | "
+                f"tốc độ: {tf_beam_res['latency_ms']:.1f} ms | {tf_beam_res['strategy']})"
             )
 
+        card_path = os.path.join(cards_dir, f"card_{idx:02d}_{stem}.png")
+        _render_comparison_card(pil_img, img_name, refs, b_res, tf_greedy_res, tf_beam_res, card_path)
+        record["comparison_card_path"] = card_path
         records.append(record)
 
     avg_b_len = sum(r["baseline"]["num_words"] for r in records) / len(records)

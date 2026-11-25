@@ -13,3 +13,4 @@ outputs/
 *.jpeg
 *.png
 uit-viic/images/
+.venv/
