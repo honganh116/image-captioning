@@ -96,7 +96,8 @@ class BaselinePredictor:
         eos_idx = self.vocab.stoi["<eos>"]
 
         start_t = time.perf_counter()
-        encoder_out = self.encoder(tensor)
+        spatial_features = self.encoder.extract_spatial_features(tensor)
+        encoder_out = self.encoder.project_features(spatial_features)
         token_ids, alphas = self.decoder.generate(
             encoder_out, sos_idx=sos_idx, eos_idx=eos_idx, max_len=max_len
         )
@@ -115,6 +116,7 @@ class BaselinePredictor:
             "num_tokens": len(token_ids),
             "num_words": len(caption_text.split()),
             "latency_ms": latency_ms,
+            "pooled_visual_feature": spatial_features.mean(dim=1).detach().cpu(),
         }
 
     def predict(

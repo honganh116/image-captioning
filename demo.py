@@ -27,6 +27,7 @@ from PIL import Image
 from models.baseline_inference import get_baseline_predictor
 from models.transformer_inference import get_transformer_predictor
 from utils.experiment import load_config
+from utils.ood_detector import format_ood_markdown, get_ood_detector
 
 MODE_BOTH = "So sánh cả hai (Baseline vs. Transformer)"
 MODE_TRANSFORMER = "Proposed Transformer (Pre-LN + Visual-PE)"
@@ -89,27 +90,48 @@ def discover_checkpoint_choices(
     return choices
 
 
-def run_caption_inference(
+def _apply_ood_badge(caption_text: str, ood_report: dict[str, Any] | None, enable_ood_guard: bool) -> str:
+    """Định dạng câu chú thích kèm huy hiệu cảnh báo nếu ảnh nằm ngoài miền UIT-ViIC."""
+    if not enable_ood_guard or not ood_report:
+        return f"**{caption_text}**"
+    status = ood_report.get("status")
+    if status == "out_of_domain":
+        top3 = ood_report.get("imagenet_top3", [])
+        top_hint = f"`{top3[0][0]}` ({top3[0][1] * 100:.1f}%)" if top3 else "không thuộc thể thao"
+        return (
+            f"> 🚨 **[Ngoài miền UIT-ViIC — Tham khảo]** ResNet-50 nhận diện đối tượng gần nhất: {top_hint}.\n\n"
+            f"**{caption_text}**"
+        )
+    if status == "borderline":
+        return f"> ⚠️ **[Cận miền UIT-ViIC]** Ảnh pha trộn bối cảnh ngoài tập thể thao.\n\n**{caption_text}**"
+    return f"**{caption_text}**"
+
+
+def run_caption_inference_with_ood(
     image: Any,
     mode: str = MODE_BOTH,
     beam_size: int = 3,
     max_len: int = 25,
     length_penalty_alpha: float = 0.7,
     no_repeat_ngram_size: int = 3,
+    enable_ood_guard: bool = True,
     config_path: str = "configs/config.yaml",
     baseline_ckpt: str | None = None,
     transformer_ckpt: str | None = None,
-) -> tuple[str, Image.Image | None, str, Image.Image | None, str]:
+    feature_cache_path: str | None = "outputs/cache/resnet50_uitviic.pt",
+) -> tuple[dict[str, Any] | None, str, Image.Image | None, str, Image.Image | None, str]:
     """
-    Hàm xử lý trung tâm tách biệt khỏi UI để dùng chung cho Gradio và kiểm thử tự động.
+    Hàm suy luận trung tâm có tích hợp kiểm tra ảnh ngoài miền (Out-of-Domain Detector).
 
     Returns:
-        (tf_caption_md, tf_attn_img, bl_caption_md, bl_attn_img, summary_md)
+        (ood_report, tf_caption_md, tf_attn_img, bl_caption_md, bl_attn_img, summary_md)
     """
     if image is None:
         msg = "Vui lòng tải ảnh lên hoặc chọn một ảnh mẫu bên dưới."
-        return msg, None, msg, None, ""
+        return None, msg, None, msg, None, ""
 
+    tf_res: dict[str, Any] | None = None
+    bl_res: dict[str, Any] | None = None
     tf_text = "_(Không chạy ở chế độ hiện tại)_"
     tf_attn = None
     bl_text = "_(Không chạy ở chế độ hiện tại)_"
@@ -129,25 +151,85 @@ def run_caption_inference(
             no_repeat_ngram_size=int(no_repeat_ngram_size),
             render_attention=True,
         )
-        tf_text = f"**{tf_res['caption']}**"
         tf_attn = tf_res["attention_image"]
         ngram_note = f" (no-rep {int(no_repeat_ngram_size)})" if int(no_repeat_ngram_size) > 1 else ""
         tf_name = os.path.basename(tf_pred.checkpoint_path)
+        conf_str = (
+            f" · Tin cậy {tf_res['token_confidence'] * 100:.1f}%"
+            if tf_res.get("token_confidence") is not None
+            else ""
+        )
         rows.append(
-            f"| Proposed Transformer (`{tf_name}`) | {tf_res['strategy']}{ngram_note} | {tf_res['num_words']} | {tf_res['latency_ms']:.1f} |"
+            f"| Proposed Transformer (`{tf_name}`) | {tf_res['strategy']}{ngram_note}{conf_str} | {tf_res['num_words']} | {tf_res['latency_ms']:.1f} |"
         )
 
     if mode in (MODE_BOTH, MODE_BASELINE):
         bl_pred = get_baseline_predictor(config_path=config_path, checkpoint_path=baseline_ckpt)
         bl_res = bl_pred.predict_with_details(image, max_len=int(max_len))
-        bl_text = f"**{bl_res['caption']}**"
         bl_attn = bl_res["attention_image"]
         bl_name = os.path.basename(bl_pred.checkpoint_path)
         rows.append(
             f"| Baseline CNN + LSTM Attn (`{bl_name}`) | Greedy | {bl_res['num_words']} | {bl_res['latency_ms']:.1f} |"
         )
 
-    summary_md = "\n".join(rows) if len(rows) > 2 else ""
+    ood_report: dict[str, Any] | None = None
+    pooled_feat = (
+        tf_res.get("pooled_visual_feature")
+        if tf_res is not None
+        else (bl_res.get("pooled_visual_feature") if bl_res is not None else None)
+    )
+    if enable_ood_guard and pooled_feat is not None:
+        detector = get_ood_detector(feature_cache_path=feature_cache_path)
+        ood_report = detector.assess(
+            pooled_feature=pooled_feat,
+            decoder_confidence=tf_res.get("token_confidence") if tf_res is not None else None,
+            decoder_entropy=tf_res.get("token_entropy") if tf_res is not None else None,
+        )
+
+    if tf_res is not None:
+        tf_text = _apply_ood_badge(tf_res["caption"], ood_report, enable_ood_guard)
+    if bl_res is not None:
+        bl_text = _apply_ood_badge(bl_res["caption"], ood_report, enable_ood_guard)
+
+    summary_parts: list[str] = []
+    if len(rows) > 2:
+        summary_parts.append("\n".join(rows))
+    if ood_report is not None:
+        summary_parts.append(f"### 🔍 Phân tích miền dữ liệu & Độ tin cậy\n{format_ood_markdown(ood_report)}")
+    summary_md = "\n\n".join(summary_parts)
+    return ood_report, tf_text, tf_attn, bl_text, bl_attn, summary_md
+
+
+def run_caption_inference(
+    image: Any,
+    mode: str = MODE_BOTH,
+    beam_size: int = 3,
+    max_len: int = 25,
+    length_penalty_alpha: float = 0.7,
+    no_repeat_ngram_size: int = 3,
+    config_path: str = "configs/config.yaml",
+    baseline_ckpt: str | None = None,
+    transformer_ckpt: str | None = None,
+    enable_ood_guard: bool = True,
+) -> tuple[str, Image.Image | None, str, Image.Image | None, str]:
+    """
+    Hàm xử lý trung tâm tách biệt khỏi UI để dùng chung cho Gradio và kiểm thử tự động.
+
+    Returns:
+        (tf_caption_md, tf_attn_img, bl_caption_md, bl_attn_img, summary_md)
+    """
+    _, tf_text, tf_attn, bl_text, bl_attn, summary_md = run_caption_inference_with_ood(
+        image=image,
+        mode=mode,
+        beam_size=beam_size,
+        max_len=max_len,
+        length_penalty_alpha=length_penalty_alpha,
+        no_repeat_ngram_size=no_repeat_ngram_size,
+        enable_ood_guard=enable_ood_guard,
+        config_path=config_path,
+        baseline_ckpt=baseline_ckpt,
+        transformer_ckpt=transformer_ckpt,
+    )
     return tf_text, tf_attn, bl_text, bl_attn, summary_md
 
 
@@ -191,7 +273,7 @@ def build_demo(
             **Nhóm 13 — Đề tài 5** | So sánh **Baseline (ResNet-50 + Bahdanau Attention + LSTM)** và **Proposed (ResNet-50 + Pre-LN Transformer Decoder + Beam Search)** trên bộ dữ liệu UIT-ViIC.
 
             > **Điểm chuẩn trên 231 ảnh Test UIT-ViIC:** Proposed Transformer Beam-5 đạt **BLEU-4 = 38.83** (+3.41 so với Baseline `35.42`), Beam-3 đạt **CIDEr-D = 0.9149** (Baseline `0.8995`).
-            > **Lưu ý miền dữ liệu:** UIT-ViIC có từ điển 678 từ tập trung chủ yếu vào bối cảnh thể thao ngoài trời (tennis, bóng chày, trượt tuyết, lướt sóng, trượt ván...). Ảnh ngoài miền (chân dung selfie, thú cưng không thuộc bối cảnh thể thao) có thể bị thiên lệch sang từ vựng thể thao.
+            > **Lưu ý miền dữ liệu:** UIT-ViIC có từ điển 678 từ tập trung chủ yếu vào bối cảnh thể thao ngoài trời (tennis, bóng chày, trượt tuyết, lướt sóng, trượt ván...). Hệ thống tích hợp **Out-of-Domain Detector** (ResNet-50 ImageNet + độ tương đồng miền + độ tin cậy Decoder) để tự cảnh báo ảnh ngoài miền.
             """
         )
 
@@ -231,9 +313,16 @@ def build_demo(
                         minimum=0, maximum=4, value=3, step=1,
                         label="Chặn lặp cụm từ (no_repeat_ngram_size, 0 = tắt)",
                     )
+                    ood_checkbox = gr.Checkbox(
+                        value=True,
+                        label="Bật cảnh báo ảnh ngoài miền UIT-ViIC (OOD Detector)",
+                    )
                 run_btn = gr.Button("🚀 Sinh chú thích & Bản đồ chú ý", variant="primary")
 
             with gr.Column(scale=2):
+                gr.Markdown("### 🛡️ Kiểm tra miền dữ liệu (Out-of-Domain Detector)")
+                ood_banner_out = gr.Markdown(value="_Tải ảnh lên và nhấn Sinh chú thích để kiểm tra miền dữ liệu._")
+
                 gr.Markdown("### ⚡ Kết quả Mô hình Đề xuất (Proposed Transformer)")
                 tf_caption_out = gr.Markdown(value="_Chưa có kết quả_")
                 tf_attn_out = gr.Image(type="pil", label="Transformer Multi-Head Cross-Attention Map (7×7)")
@@ -245,18 +334,26 @@ def build_demo(
                 gr.Markdown("### 📊 Tóm tắt hiệu năng lượt chạy")
                 summary_out = gr.Markdown(value="")
 
-        def _on_submit(img, mode, beam, mlen, alpha, ngram, sel_tf_ckpt, sel_bl_ckpt):
-            return run_caption_inference(
+        def _on_submit(img, mode, beam, mlen, alpha, ngram, ood_enabled, sel_tf_ckpt, sel_bl_ckpt):
+            ood_report, tf_text, tf_attn, bl_text, bl_attn, summary_md = run_caption_inference_with_ood(
                 image=img,
                 mode=mode,
                 beam_size=beam,
                 max_len=mlen,
                 length_penalty_alpha=alpha,
                 no_repeat_ngram_size=ngram,
+                enable_ood_guard=bool(ood_enabled),
                 config_path=config_path,
                 baseline_ckpt=sel_bl_ckpt or baseline_ckpt,
                 transformer_ckpt=sel_tf_ckpt or transformer_ckpt,
             )
+            if ood_report is not None:
+                ood_md = format_ood_markdown(ood_report)
+            elif not ood_enabled:
+                ood_md = "_(Đã tắt kiểm tra ngoài miền theo tùy chọn người dùng)_"
+            else:
+                ood_md = "_Chưa có dữ liệu kiểm tra._"
+            return ood_md, tf_text, tf_attn, bl_text, bl_attn, summary_md
 
         run_btn.click(
             fn=_on_submit,
@@ -267,10 +364,11 @@ def build_demo(
                 max_len_slider,
                 alpha_slider,
                 ngram_slider,
+                ood_checkbox,
                 tf_ckpt_dropdown,
                 bl_ckpt_dropdown,
             ],
-            outputs=[tf_caption_out, tf_attn_out, bl_caption_out, bl_attn_out, summary_out],
+            outputs=[ood_banner_out, tf_caption_out, tf_attn_out, bl_caption_out, bl_attn_out, summary_out],
         )
 
         if examples:

@@ -22,12 +22,19 @@ from PIL import Image
 
 from datasets.dataset import ImageCaptionDataset
 from datasets.vocab import Vocabulary
-from demo import MODE_BASELINE, MODE_BOTH, MODE_TRANSFORMER, run_caption_inference
+from demo import (
+    MODE_BASELINE,
+    MODE_BOTH,
+    MODE_TRANSFORMER,
+    run_caption_inference,
+    run_caption_inference_with_ood,
+)
 from models.baseline_lstm import LSTMDecoder
 from models.encoder import CNNEncoder
 from models.transformer_dec import TransformerDecoderModel
 from models.transformer_inference import TransformerPredictor, predict_transformer
 from utils.checkpoints import save_checkpoint
+from utils.ood_detector import ResNetOODDetector, format_ood_markdown
 
 
 def test_transformer_cross_attention_extraction() -> None:
@@ -44,7 +51,7 @@ def test_transformer_cross_attention_extraction() -> None:
         assert alpha.shape == (49,), f"Sai shape Cross-Attention: {alpha.shape}"
         assert abs(alpha.sum().item() - 1.0) < 1e-4, f"Tổng trọng số chú ý phải = 1.0, nhận {alpha.sum().item()}"
     assert decoder.extract_cross_attention(memory, [], sos_idx=1, pad_idx=0) == []
-    print("[PASS] 1/6: TransformerDecoderModel.extract_cross_attention (49 vùng 7x7, tổng xác suất = 1.0)")
+    print("[PASS] 1/7: TransformerDecoderModel.extract_cross_attention (49 vùng 7x7, tổng xác suất = 1.0)")
 
 
 def test_transformer_predictor_and_demo_modes() -> None:
@@ -92,7 +99,7 @@ def test_transformer_predictor_and_demo_modes() -> None:
         pred = TransformerPredictor(config_path=cfg_path, checkpoint_path=t_ckpt, device="cpu")
         greedy_res = pred.predict_with_details(rgba_img, beam_size=1, max_len=10)
         assert greedy_res["strategy"] == "Greedy" and greedy_res["latency_ms"] >= 0
-        print(f"[PASS] 2/6: TransformerPredictor & predict_transformer (Greedy + Beam-3 + RGBA + Cross-Attention {attn_img.size})")
+        print(f"[PASS] 2/7: TransformerPredictor & predict_transformer (Greedy + Beam-3 + RGBA + Cross-Attention {attn_img.size})")
 
         # Kiểm tra cả 3 chế độ của demo.run_caption_inference
         tf_t, tf_i, bl_t, bl_i, summary = run_caption_inference(
@@ -112,7 +119,7 @@ def test_transformer_predictor_and_demo_modes() -> None:
             config_path=cfg_path, baseline_ckpt=b_ckpt, transformer_ckpt=t_ckpt,
         )
         assert tf_none_i is None and bl_only_i is not None
-        print("[PASS] 3/6: demo.run_caption_inference hoạt động đủ 3 chế độ (So sánh / Transformer / Baseline)")
+        print("[PASS] 3/7: demo.run_caption_inference hoạt động đủ 3 chế độ (So sánh / Transformer / Baseline)")
 
 
 def test_compare_models_cards_and_cross_attention() -> None:
@@ -132,7 +139,7 @@ def test_compare_models_cards_and_cross_attention() -> None:
             report = json.load(f)
         sample = report["samples"][0]
         assert "baseline" in sample and "transformer_greedy" in sample and "transformer" in sample
-        print("[PASS] 4/6: compare_models.py xuất đủ Baseline + TF Greedy + TF Beam + Cross-Attention + Comparison Cards")
+        print("[PASS] 4/7: compare_models.py xuất đủ Baseline + TF Greedy + TF Beam + Cross-Attention + Comparison Cards")
 
 
 def test_data_augmentation_dataset() -> None:
@@ -152,7 +159,7 @@ def test_data_augmentation_dataset() -> None:
 
         assert t_eval.shape == (3, 224, 224) and t_aug.shape == (3, 224, 224)
         assert torch.equal(cap_eval, cap_aug)
-        print("[PASS] 5/6: ImageCaptionDataset(augment=True) trả về tensor (3, 224, 224) hợp lệ")
+        print("[PASS] 5/7: ImageCaptionDataset(augment=True) trả về tensor (3, 224, 224) hợp lệ")
 
 
 def test_no_repeat_ngram_blocking() -> None:
@@ -180,7 +187,61 @@ def test_no_repeat_ngram_blocking() -> None:
         out = decoder.generate(memory, beam_size=beam_k, max_len=12, no_repeat_ngram_size=3)
         ngrams = [tuple(out[i : i + 3]) for i in range(len(out) - 2)]
         assert len(ngrams) == len(set(ngrams)), f"Phát hiện lặp 3-gram ở beam={beam_k}: {out}"
-    print("[PASS] 6/6: no_repeat_ngram_size=3 chặn lặp n-gram thành công cho cả Greedy và Beam Search")
+    print("[PASS] 6/7: no_repeat_ngram_size=3 chặn lặp n-gram thành công cho cả Greedy và Beam Search")
+
+
+def test_ood_detector_and_demo_integration() -> None:
+    """Kiểm chứng ResNetOODDetector phân biệt đúng In-Domain vs Out-of-Domain & format Markdown."""
+    detector = ResNetOODDetector(feature_cache_path=None)
+    if detector.fc_weight is not None and detector.sport_indices:
+        # Tạo vector kích hoạt mạnh theo lớp thể thao (vd. 'racket' / 'ballplayer')
+        sport_idx = detector.sport_indices[0]
+        in_vec = detector.fc_weight[sport_idx].unsqueeze(0) * 5.0
+        in_rep = detector.assess(in_vec, decoder_confidence=0.82, decoder_entropy=0.70)
+        assert in_rep["status"] == "in_domain" and not in_rep["is_ood"]
+
+        # Vector trung tính / nhiễu không mang tín hiệu thể thao
+        ood_vec = torch.zeros(1, detector.fc_weight.size(1))
+        ood_rep = detector.assess(ood_vec, decoder_confidence=0.78, decoder_entropy=0.85)
+        assert ood_rep["is_ood"] is True
+        md = format_ood_markdown(ood_rep)
+        assert "Out-of-Domain" in md and "Overconfident Hallucination" in md
+
+    # Kiểm tra end-to-end qua run_caption_inference_with_ood
+    with tempfile.TemporaryDirectory() as tmp_dir:
+        vocab = Vocabulary(freq_threshold=1)
+        vocab.build_vocabulary(["một vận động viên tennis đang cầm vợt ."])
+        vocab_path = os.path.join(tmp_dir, "vocab.pkl")
+        vocab.save(vocab_path)
+
+        t_ckpt = os.path.join(tmp_dir, "tf.pt")
+        t_enc = CNNEncoder(embed_dim=128, fine_tune=False)
+        t_dec = TransformerDecoderModel(vocab_size=len(vocab), embed_dim=128, nhead=4, num_layers=2, dim_feedforward=256)
+        save_checkpoint(t_ckpt, t_enc, t_dec, torch.optim.AdamW(t_dec.parameters()), 1, 1.0, extra={"vocab_size": len(vocab)})
+
+        cfg = {
+            "data": {"vocab_path": vocab_path, "freq_threshold": 1},
+            "transformer": {"embed_dim": 128, "nhead": 4, "num_layers": 2, "dim_feedforward": 256, "dropout": 0.1, "checkpoint_path": t_ckpt},
+        }
+        cfg_path = os.path.join(tmp_dir, "cfg.yaml")
+        with open(cfg_path, "w", encoding="utf-8") as f:
+            yaml.safe_dump(cfg, f, allow_unicode=True)
+
+        blank_img = Image.new("RGB", (224, 224), color=(210, 210, 210))
+        ood_rep, tf_md, tf_img, _, _, summary = run_caption_inference_with_ood(
+            blank_img,
+            mode=MODE_TRANSFORMER,
+            beam_size=1,
+            max_len=8,
+            enable_ood_guard=True,
+            config_path=cfg_path,
+            transformer_ckpt=t_ckpt,
+            feature_cache_path=None,
+        )
+        assert ood_rep is not None and ood_rep["is_ood"] is True
+        assert "Ngoài miền UIT-ViIC" in tf_md
+        assert tf_img is not None and "Phân tích miền dữ liệu" in summary
+    print("[PASS] 7/7: ResNetOODDetector & OOD Guard trong demo.py phân biệt chuẩn In-Domain vs OOD")
 
 
 def main() -> None:
@@ -190,6 +251,7 @@ def main() -> None:
     test_compare_models_cards_and_cross_attention()
     test_data_augmentation_dataset()
     test_no_repeat_ngram_blocking()
+    test_ood_detector_and_demo_integration()
     print("=== TẤT CẢ KIỂM THỬ TUẦN 5 CỦA THÀNH VIÊN 3 ĐẠT [PASS] 100% ===")
 
 

@@ -15,6 +15,7 @@ from typing import Any
 
 import numpy as np
 import torch
+import torch.nn.functional as F
 from PIL import Image
 
 from datasets.vocab import Vocabulary
@@ -94,7 +95,8 @@ class TransformerPredictor:
         pad_idx = self.vocab.stoi["<pad>"]
 
         start_t = time.perf_counter()
-        memory = self.encoder(tensor)
+        spatial_features = self.encoder.extract_spatial_features(tensor)
+        memory = self.encoder.project_features(spatial_features)
         token_ids = self.decoder.generate(
             memory,
             beam_size=beam_size,
@@ -106,6 +108,18 @@ class TransformerPredictor:
             no_repeat_ngram_size=no_repeat_ngram_size,
         )
         latency_ms = (time.perf_counter() - start_t) * 1000.0
+
+        token_confidence: float | None = None
+        token_entropy: float | None = None
+        if token_ids:
+            seq = [sos_idx, *token_ids, eos_idx]
+            tgt_in = torch.tensor([seq[:-1]], dtype=torch.long, device=self.device)
+            tgt_out = torch.tensor(seq[1:], dtype=torch.long, device=self.device)
+            dec_logits = self.decoder(memory=memory, tgt=tgt_in, pad_idx=pad_idx)[0]
+            dec_probs = F.softmax(dec_logits, dim=-1)
+            selected_probs = dec_probs[torch.arange(len(tgt_out), device=self.device), tgt_out]
+            token_confidence = float(selected_probs.mean().item())
+            token_entropy = float(-(dec_probs * torch.log(dec_probs + 1e-9)).sum(dim=-1).mean().item())
 
         caption_text = decode_token_ids(token_ids, self.vocab)
         words = [self.vocab.itos.get(tid, "<unk>") for tid in token_ids]
@@ -124,6 +138,9 @@ class TransformerPredictor:
             "num_tokens": len(token_ids),
             "num_words": len(caption_text.split()),
             "latency_ms": latency_ms,
+            "token_confidence": token_confidence,
+            "token_entropy": token_entropy,
+            "pooled_visual_feature": spatial_features.mean(dim=1).detach().cpu(),
         }
 
     def predict(
