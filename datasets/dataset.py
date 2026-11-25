@@ -7,16 +7,43 @@ import torchvision.transforms as transforms
 from datasets.vocab import Vocabulary
 
 
+def get_eval_transform():
+    """Transform chuẩn hóa xác định (deterministic) cho Validation / Test / Inference."""
+    return transforms.Compose([
+        transforms.Resize((224, 224)),
+        transforms.ToTensor(),
+        transforms.Normalize(mean=[0.485, 0.456, 0.406], std=[0.229, 0.224, 0.225]),
+    ])
+
+
+def get_train_transform():
+    """Data Augmentation chống overfitting cho tập Train trên UIT-ViIC (2.692 ảnh)."""
+    return transforms.Compose([
+        transforms.RandomResizedCrop(224, scale=(0.8, 1.0)),
+        transforms.RandomHorizontalFlip(p=0.5),
+        transforms.ColorJitter(brightness=0.2, contrast=0.2, saturation=0.2),
+        transforms.ToTensor(),
+        transforms.Normalize(mean=[0.485, 0.456, 0.406], std=[0.229, 0.224, 0.225]),
+    ])
+
+
 class ImageCaptionDataset(Dataset):
-    def __init__(self, image_dir: str, annotations: list[dict], vocab: Vocabulary, transform=None):
+    def __init__(
+        self,
+        image_dir: str,
+        annotations: list[dict],
+        vocab: Vocabulary,
+        transform=None,
+        augment: bool = False,
+    ):
         self.image_dir = image_dir
         self.annotations = annotations  # List of {"image": "filename.jpg", "caption": "..."}
         self.vocab = vocab
-        self.transform = transform or transforms.Compose([
-            transforms.Resize((224, 224)),
-            transforms.ToTensor(),
-            transforms.Normalize(mean=[0.485, 0.456, 0.406], std=[0.229, 0.224, 0.225])
-        ])
+        self.augment = augment
+        if transform is not None:
+            self.transform = transform
+        else:
+            self.transform = get_train_transform() if augment else get_eval_transform()
         # Tiền xử lý tách từ & số hóa 1 lần khi khởi tạo Dataset để tăng tốc DataLoader qua nhiều epoch
         sos_id = self.vocab.stoi["<sos>"]
         eos_id = self.vocab.stoi["<eos>"]

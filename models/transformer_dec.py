@@ -216,6 +216,19 @@ class TransformerDecoderModel(nn.Module):
         # attn_weights: (1, T, 49) -> list[Tensor(49,)]
         return [attn_weights[0, t].detach().cpu() for t in range(attn_weights.size(1))]
 
+    @staticmethod
+    def _banned_ngram_tokens(generated_tokens: list[int], no_repeat_ngram_size: int) -> set[int]:
+        """Trả về tập token bị cấm ở bước kế tiếp để tránh lặp lại n-gram đã xuất hiện."""
+        if no_repeat_ngram_size <= 1 or len(generated_tokens) < no_repeat_ngram_size - 1:
+            return set()
+        prefix_len = no_repeat_ngram_size - 1
+        prefix = tuple(generated_tokens[-prefix_len:])
+        banned: set[int] = set()
+        for idx in range(len(generated_tokens) - no_repeat_ngram_size + 1):
+            if tuple(generated_tokens[idx : idx + prefix_len]) == prefix:
+                banned.add(generated_tokens[idx + prefix_len])
+        return banned
+
     # ------------------------------------------------------------------ #
     # Suy luận: Greedy Search (beam_size=1)
     # ------------------------------------------------------------------ #
@@ -227,6 +240,7 @@ class TransformerDecoderModel(nn.Module):
         eos_idx: int = 2,
         pad_idx: int = 0,
         max_len: int = 30,
+        no_repeat_ngram_size: int = 0,
     ) -> list[int]:
         """
         Sinh câu cho 1 ảnh (memory: 1 x 49 x embed_dim) bằng Greedy Search.
@@ -241,7 +255,14 @@ class TransformerDecoderModel(nn.Module):
         for _ in range(max_len):
             tgt = torch.tensor([tokens], dtype=torch.long, device=device)
             logits = self.forward(memory=memory, tgt=tgt, pad_idx=pad_idx)
-            next_token = int(logits[0, -1, :].argmax().item())
+            step_logits = logits[0, -1, :]
+            if no_repeat_ngram_size > 1:
+                banned = self._banned_ngram_tokens(tokens[1:], no_repeat_ngram_size)
+                if banned and len(banned) < self.vocab_size:
+                    step_logits = step_logits.clone()
+                    for tok in banned:
+                        step_logits[tok] = float("-inf")
+            next_token = int(step_logits.argmax().item())
 
             if next_token == eos_idx:
                 break
@@ -262,12 +283,14 @@ class TransformerDecoderModel(nn.Module):
         pad_idx: int = 0,
         max_len: int = 30,
         length_penalty_alpha: float = 0.7,
+        no_repeat_ngram_size: int = 0,
     ) -> list[int]:
         """
         Sinh câu cho 1 ảnh bằng Beam Search kèm Length Penalty kiểu GNMT:
           LP(L) = ((5 + L) / 6) ^ alpha
           Score = cum_log_prob / LP(L)
         Batch hóa toàn bộ k giả thuyết tại mỗi bước để chỉ tốn 1 lần gọi decoder.
+        Hỗ trợ `no_repeat_ngram_size > 1` để chặn lặp cụm từ n-gram.
         """
         if memory.dim() == 2:
             memory = memory.unsqueeze(0)
@@ -292,9 +315,21 @@ class TransformerDecoderModel(nn.Module):
 
             candidates: list[tuple[list[int], float]] = []
             for i, (seq, cum_lp) in enumerate(beams):
-                topk_lp, topk_idx = torch.topk(log_probs[i], k=min(beam_size, self.vocab_size))
+                step_lp = log_probs[i]
+                if no_repeat_ngram_size > 1:
+                    banned = self._banned_ngram_tokens(seq[1:], no_repeat_ngram_size)
+                    if banned and len(banned) < self.vocab_size:
+                        step_lp = step_lp.clone()
+                        for tok in banned:
+                            step_lp[tok] = float("-inf")
+                topk_lp, topk_idx = torch.topk(step_lp, k=min(beam_size, self.vocab_size))
                 for lp, idx in zip(topk_lp.tolist(), topk_idx.tolist()):
+                    if lp == float("-inf"):
+                        continue
                     candidates.append((seq + [idx], cum_lp + lp))
+
+            if not candidates:
+                break
 
             candidates.sort(
                 key=lambda x: x[1] / length_penalty(len(x[0]) - 1),
@@ -339,6 +374,7 @@ class TransformerDecoderModel(nn.Module):
         pad_idx: int = 0,
         max_len: int = 30,
         length_penalty_alpha: float = 0.7,
+        no_repeat_ngram_size: int = 0,
     ) -> list[int]:
         """Tự động rẽ nhánh: beam_size=1 -> greedy, beam_size>1 -> beam search."""
         if beam_size <= 1:
@@ -348,6 +384,7 @@ class TransformerDecoderModel(nn.Module):
                 eos_idx=eos_idx,
                 pad_idx=pad_idx,
                 max_len=max_len,
+                no_repeat_ngram_size=no_repeat_ngram_size,
             )
         return self.generate_beam(
             memory=memory,
@@ -357,6 +394,7 @@ class TransformerDecoderModel(nn.Module):
             pad_idx=pad_idx,
             max_len=max_len,
             length_penalty_alpha=length_penalty_alpha,
+            no_repeat_ngram_size=no_repeat_ngram_size,
         )
 
 

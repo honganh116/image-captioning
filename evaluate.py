@@ -89,6 +89,7 @@ def _infer_transformer(
     beam_size: int,
     max_len: int,
     cached_encoded: list[torch.Tensor] | None = None,
+    no_repeat_ngram_size: int = 0,
 ) -> tuple[dict[str, str], float]:
     """Sinh câu từ Transformer Decoder (Greedy hoặc Beam Search) và đo độ trễ trung bình (ms/ảnh)."""
     encoder.eval()
@@ -112,6 +113,7 @@ def _infer_transformer(
             eos_idx=eos_idx,
             pad_idx=pad_idx,
             max_len=max_len,
+            no_repeat_ngram_size=no_repeat_ngram_size,
         )
         preds[img_name] = decode_token_ids(token_ids, vocab)
     elapsed_ms = ((time.perf_counter() - start_t) * 1000.0) / max(1, len(image_names))
@@ -271,9 +273,11 @@ def main() -> None:
     parser.add_argument("--baseline-ckpt", type=str, default=None, help="Đường dẫn checkpoint Baseline LSTM")
     parser.add_argument("--baseline-finetune-ckpt", type=str, default=None, help="Checkpoint Baseline Ablation (fine-tune layer4)")
     parser.add_argument("--transformer-ckpt", type=str, default=None, help="Đường dẫn checkpoint Proposed Transformer")
+    parser.add_argument("--skip-baseline", action="store_true", help="Bỏ qua đánh giá Baseline")
     parser.add_argument("--skip-transformer", action="store_true", help="Bỏ qua đánh giá Transformer")
     parser.add_argument("--split", type=str, default="test", choices=["test", "val"])
     parser.add_argument("--beam-sizes", type=int, nargs="+", default=[1, 3], help="Danh sách beam_size (1=Greedy)")
+    parser.add_argument("--no-repeat-ngram", type=int, default=0, help="Chặn lặp n-gram khi sinh câu Transformer (0=tắt)")
     parser.add_argument("--max-len", type=int, default=25)
     parser.add_argument("--max-images", type=int, default=None, help="Giới hạn số ảnh đánh giá nhanh")
     parser.add_argument("--output-dir", type=str, default="outputs")
@@ -316,8 +320,8 @@ def main() -> None:
     predictions_by_model: dict[str, dict[str, str]] = {}
 
     # 1. Đánh giá Baseline LSTM + Bahdanau Attention (và bản Ablation fine-tune nếu có)
-    baseline_specs = [("Baseline (CNN+LSTM Attn)", baseline_ckpt)]
-    if args.baseline_finetune_ckpt:
+    baseline_specs = [] if args.skip_baseline else [("Baseline (CNN+LSTM Attn)", baseline_ckpt)]
+    if not args.skip_baseline and args.baseline_finetune_ckpt:
         baseline_specs.append(("Baseline (Fine-tune)", args.baseline_finetune_ckpt))
 
     for label, ckpt_path in baseline_specs:
@@ -371,6 +375,7 @@ def main() -> None:
                 beam_size=beam_k,
                 max_len=args.max_len,
                 cached_encoded=t_cached_feats,
+                no_repeat_ngram_size=args.no_repeat_ngram,
             )
             metrics = evaluate_captions(refs_by_image, preds, verify_pycocoevalcap=verify_coco)
             strat = "Greedy" if beam_k <= 1 else f"Beam-{beam_k}"

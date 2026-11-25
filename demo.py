@@ -67,12 +67,35 @@ def discover_example_paths(config_path: str = "configs/config.yaml", max_example
     return found[:max_examples]
 
 
+def discover_checkpoint_choices(
+    default_ckpt: str | None,
+    candidates: list[tuple[str, str]],
+) -> list[tuple[str, str]]:
+    """Tự động phát hiện các checkpoint hợp lệ có sẵn trên đĩa để hiển thị trong Dropdown Gradio."""
+    choices: list[tuple[str, str]] = []
+    seen_paths: set[str] = set()
+
+    if default_ckpt and os.path.exists(default_ckpt):
+        abs_p = os.path.abspath(default_ckpt)
+        seen_paths.add(abs_p)
+        choices.append((f"Mặc định ({os.path.basename(default_ckpt)})", default_ckpt))
+
+    for label, path in candidates:
+        if os.path.exists(path):
+            abs_p = os.path.abspath(path)
+            if abs_p not in seen_paths:
+                seen_paths.add(abs_p)
+                choices.append((label, path))
+    return choices
+
+
 def run_caption_inference(
     image: Any,
     mode: str = MODE_BOTH,
     beam_size: int = 3,
     max_len: int = 25,
     length_penalty_alpha: float = 0.7,
+    no_repeat_ngram_size: int = 3,
     config_path: str = "configs/config.yaml",
     baseline_ckpt: str | None = None,
     transformer_ckpt: str | None = None,
@@ -103,12 +126,15 @@ def run_caption_inference(
             beam_size=int(beam_size),
             max_len=int(max_len),
             length_penalty_alpha=float(length_penalty_alpha),
+            no_repeat_ngram_size=int(no_repeat_ngram_size),
             render_attention=True,
         )
         tf_text = f"**{tf_res['caption']}**"
         tf_attn = tf_res["attention_image"]
+        ngram_note = f" (no-rep {int(no_repeat_ngram_size)})" if int(no_repeat_ngram_size) > 1 else ""
+        tf_name = os.path.basename(tf_pred.checkpoint_path)
         rows.append(
-            f"| Proposed Transformer | {tf_res['strategy']} | {tf_res['num_words']} | {tf_res['latency_ms']:.1f} |"
+            f"| Proposed Transformer (`{tf_name}`) | {tf_res['strategy']}{ngram_note} | {tf_res['num_words']} | {tf_res['latency_ms']:.1f} |"
         )
 
     if mode in (MODE_BOTH, MODE_BASELINE):
@@ -116,8 +142,9 @@ def run_caption_inference(
         bl_res = bl_pred.predict_with_details(image, max_len=int(max_len))
         bl_text = f"**{bl_res['caption']}**"
         bl_attn = bl_res["attention_image"]
+        bl_name = os.path.basename(bl_pred.checkpoint_path)
         rows.append(
-            f"| Baseline CNN + LSTM Attn | Greedy | {bl_res['num_words']} | {bl_res['latency_ms']:.1f} |"
+            f"| Baseline CNN + LSTM Attn (`{bl_name}`) | Greedy | {bl_res['num_words']} | {bl_res['latency_ms']:.1f} |"
         )
 
     summary_md = "\n".join(rows) if len(rows) > 2 else ""
@@ -137,6 +164,24 @@ def build_demo(
             "Chưa cài thư viện `gradio`. Hãy chạy: pip install gradio"
         ) from exc
 
+    cfg = load_config(config_path) if os.path.exists(config_path) else {}
+    default_tf_ckpt = transformer_ckpt or cfg.get("transformer", {}).get("checkpoint_path", "checkpoints/transformer_best.pt")
+    default_bl_ckpt = baseline_ckpt or cfg.get("baseline", {}).get("checkpoint_path", "checkpoints/baseline_best.pt")
+
+    tf_choices = discover_checkpoint_choices(
+        default_tf_ckpt,
+        [
+            ("Transformer Frozen ResNet-50 (transformer_best.pt)", "checkpoints/transformer_best.pt"),
+            ("Transformer Fine-tune Layer4 (transformer_finetune_best.pt)", "checkpoints/transformer_finetune_best.pt"),
+        ],
+    )
+    bl_choices = discover_checkpoint_choices(
+        default_bl_ckpt,
+        [
+            ("Baseline Frozen ResNet-50 (baseline_best.pt)", "checkpoints/baseline_best.pt"),
+            ("Baseline Fine-tune Layer4 (baseline_finetune_best.pt)", "checkpoints/baseline_finetune_best.pt"),
+        ],
+    )
     examples = discover_example_paths(config_path=config_path)
 
     with gr.Blocks(title="Sinh Chú Thích Ảnh Tiếng Việt — Nhóm 13") as demo:
@@ -146,6 +191,7 @@ def build_demo(
             **Nhóm 13 — Đề tài 5** | So sánh **Baseline (ResNet-50 + Bahdanau Attention + LSTM)** và **Proposed (ResNet-50 + Pre-LN Transformer Decoder + Beam Search)** trên bộ dữ liệu UIT-ViIC.
 
             > **Điểm chuẩn trên 231 ảnh Test UIT-ViIC:** Proposed Transformer Beam-5 đạt **BLEU-4 = 38.83** (+3.41 so với Baseline `35.42`), Beam-3 đạt **CIDEr-D = 0.9149** (Baseline `0.8995`).
+            > **Lưu ý miền dữ liệu:** UIT-ViIC có từ điển 678 từ tập trung chủ yếu vào bối cảnh thể thao ngoài trời (tennis, bóng chày, trượt tuyết, lướt sóng, trượt ván...). Ảnh ngoài miền (chân dung selfie, thú cưng không thuộc bối cảnh thể thao) có thể bị thiên lệch sang từ vựng thể thao.
             """
         )
 
@@ -157,6 +203,17 @@ def build_demo(
                     value=MODE_BOTH,
                     label="Chế độ chạy mô hình",
                 )
+                with gr.Accordion("Chọn phiên bản Checkpoint (Frozen vs. Fine-tune)", open=False):
+                    tf_ckpt_dropdown = gr.Dropdown(
+                        choices=tf_choices or [(default_tf_ckpt, default_tf_ckpt)],
+                        value=tf_choices[0][1] if tf_choices else default_tf_ckpt,
+                        label="Checkpoint Proposed Transformer",
+                    )
+                    bl_ckpt_dropdown = gr.Dropdown(
+                        choices=bl_choices or [(default_bl_ckpt, default_bl_ckpt)],
+                        value=bl_choices[0][1] if bl_choices else default_bl_ckpt,
+                        label="Checkpoint Baseline LSTM",
+                    )
                 with gr.Accordion("Tùy chỉnh suy luận (Transformer Beam Search)", open=True):
                     beam_slider = gr.Slider(
                         minimum=1, maximum=5, value=3, step=1,
@@ -169,6 +226,10 @@ def build_demo(
                     alpha_slider = gr.Slider(
                         minimum=0.0, maximum=1.2, value=0.7, step=0.1,
                         label="GNMT Length Penalty (alpha)",
+                    )
+                    ngram_slider = gr.Slider(
+                        minimum=0, maximum=4, value=3, step=1,
+                        label="Chặn lặp cụm từ (no_repeat_ngram_size, 0 = tắt)",
                     )
                 run_btn = gr.Button("🚀 Sinh chú thích & Bản đồ chú ý", variant="primary")
 
@@ -184,21 +245,31 @@ def build_demo(
                 gr.Markdown("### 📊 Tóm tắt hiệu năng lượt chạy")
                 summary_out = gr.Markdown(value="")
 
-        def _on_submit(img, mode, beam, mlen, alpha):
+        def _on_submit(img, mode, beam, mlen, alpha, ngram, sel_tf_ckpt, sel_bl_ckpt):
             return run_caption_inference(
                 image=img,
                 mode=mode,
                 beam_size=beam,
                 max_len=mlen,
                 length_penalty_alpha=alpha,
+                no_repeat_ngram_size=ngram,
                 config_path=config_path,
-                baseline_ckpt=baseline_ckpt,
-                transformer_ckpt=transformer_ckpt,
+                baseline_ckpt=sel_bl_ckpt or baseline_ckpt,
+                transformer_ckpt=sel_tf_ckpt or transformer_ckpt,
             )
 
         run_btn.click(
             fn=_on_submit,
-            inputs=[input_image, mode_radio, beam_slider, max_len_slider, alpha_slider],
+            inputs=[
+                input_image,
+                mode_radio,
+                beam_slider,
+                max_len_slider,
+                alpha_slider,
+                ngram_slider,
+                tf_ckpt_dropdown,
+                bl_ckpt_dropdown,
+            ],
             outputs=[tf_caption_out, tf_attn_out, bl_caption_out, bl_attn_out, summary_out],
         )
 

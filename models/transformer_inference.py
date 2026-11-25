@@ -82,6 +82,7 @@ class TransformerPredictor:
         beam_size: int = 3,
         max_len: int = 25,
         length_penalty_alpha: float = 0.7,
+        no_repeat_ngram_size: int = 0,
         render_attention: bool = True,
     ) -> dict[str, Any]:
         """Sinh caption tiếng Việt (Greedy/Beam), trích Cross-Attention 7x7 và đo tốc độ."""
@@ -102,6 +103,7 @@ class TransformerPredictor:
             pad_idx=pad_idx,
             max_len=max_len,
             length_penalty_alpha=length_penalty_alpha,
+            no_repeat_ngram_size=no_repeat_ngram_size,
         )
         latency_ms = (time.perf_counter() - start_t) * 1000.0
 
@@ -130,6 +132,7 @@ class TransformerPredictor:
         beam_size: int = 3,
         max_len: int = 25,
         length_penalty_alpha: float = 0.7,
+        no_repeat_ngram_size: int = 0,
     ) -> tuple[str, Image.Image]:
         """Trả về `(caption_text, cross_attention_overlay_image)` cho giao diện Gradio."""
         details = self.predict_with_details(
@@ -137,6 +140,7 @@ class TransformerPredictor:
             beam_size=beam_size,
             max_len=max_len,
             length_penalty_alpha=length_penalty_alpha,
+            no_repeat_ngram_size=no_repeat_ngram_size,
             render_attention=True,
         )
         return details["caption"], details["attention_image"]
@@ -169,6 +173,7 @@ def predict_transformer(
     checkpoint_path: str | None = None,
     max_len: int = 25,
     length_penalty_alpha: float = 0.7,
+    no_repeat_ngram_size: int = 0,
 ) -> tuple[str, Image.Image]:
     """
     Hàm suy luận chuẩn hóa cho Web Demo (`demo.py`):
@@ -181,4 +186,5 @@ def predict_transformer(
         beam_size=beam_size,
         max_len=max_len,
         length_penalty_alpha=length_penalty_alpha,
+        no_repeat_ngram_size=no_repeat_ngram_size,
     )

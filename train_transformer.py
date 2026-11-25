@@ -369,6 +369,12 @@ def main() -> None:
     parser.add_argument("--max-train-samples", type=int, default=None, help="Giới hạn số mẫu train (chạy thử tập nhỏ)")
     parser.add_argument("--max-val-samples", type=int, default=None, help="Giới hạn số mẫu val (chạy thử tập nhỏ)")
     parser.add_argument("--batch-size", type=int, default=None, help="Ghi đè batch_size trong config")
+    parser.add_argument("--num-layers", type=int, default=None, help="Ghi đè số tầng Transformer Decoder (vd: 2 để giảm overfitting)")
+    parser.add_argument("--dim-feedforward", type=int, default=None, help="Ghi đè kích thước FFN (vd: 1024)")
+    parser.add_argument("--dropout", type=float, default=None, help="Ghi đè tỷ lệ dropout (vd: 0.3)")
+    parser.add_argument("--weight-decay", type=float, default=None, help="Ghi đè weight_decay cho AdamW (vd: 0.01)")
+    parser.add_argument("--label-smoothing", type=float, default=None, help="Hệ số label smoothing cho CrossEntropyLoss (vd: 0.1)")
+    parser.add_argument("--augment", action="store_true", help="Bật Data Augmentation cho tập Train (RandomResizedCrop, Flip, ColorJitter)")
     parser.add_argument("--fine-tune-encoder", action="store_true", help="Bật fine-tune layer4 của ResNet50 (Ablation)")
     parser.add_argument("--checkpoint-path", type=str, default=None, help="Ghi đè đường dẫn lưu checkpoint")
     parser.add_argument("--cache-features", action="store_true", help="Cache đặc trưng ResNet-50 đóng băng để tăng tốc train")
@@ -391,6 +397,18 @@ def main() -> None:
         t_cfg["epochs"] = args.epochs
     if args.batch_size is not None:
         data_cfg["batch_size"] = args.batch_size
+    if args.num_layers is not None:
+        t_cfg["num_layers"] = args.num_layers
+    if args.dim_feedforward is not None:
+        t_cfg["dim_feedforward"] = args.dim_feedforward
+    if args.dropout is not None:
+        t_cfg["dropout"] = args.dropout
+    if args.weight_decay is not None:
+        t_cfg["weight_decay"] = args.weight_decay
+    if args.label_smoothing is not None:
+        t_cfg["label_smoothing"] = args.label_smoothing
+    if args.augment:
+        t_cfg["augment"] = True
     if args.fine_tune_encoder:
         t_cfg["fine_tune_encoder"] = True
     if args.checkpoint_path:
@@ -432,9 +450,12 @@ def main() -> None:
         dropout=t_cfg.get("dropout", 0.1),
     ).to(device)
 
-    use_feature_cache = bool(args.cache_features and not fine_tune_encoder)
+    use_augment = bool(t_cfg.get("augment", False))
+    use_feature_cache = bool(args.cache_features and not fine_tune_encoder and not use_augment)
     if args.cache_features and fine_tune_encoder:
         print("[Cảnh báo] Bỏ qua --cache-features vì đang bật fine_tune_encoder=True.")
+    elif args.cache_features and use_augment:
+        print("[Cảnh báo] Bỏ qua --cache-features vì đang bật Data Augmentation (--augment).")
 
     if use_feature_cache:
         cache_path = "" if using_mock else args.feature_cache_path
@@ -448,8 +469,8 @@ def main() -> None:
         train_dataset: Dataset = CachedFeatureDataset(train_ann, feature_cache, vocab)
         val_dataset: Dataset = CachedFeatureDataset(val_ann, feature_cache, vocab)
     else:
-        train_dataset = ImageCaptionDataset(image_dir, train_ann, vocab)
-        val_dataset = ImageCaptionDataset(image_dir, val_ann, vocab)
+        train_dataset = ImageCaptionDataset(image_dir, train_ann, vocab, augment=use_augment)
+        val_dataset = ImageCaptionDataset(image_dir, val_ann, vocab, augment=False)
 
     default_bs = 4 if using_mock else data_cfg.get("batch_size", 32)
     batch_size = min(default_bs, max(1, len(train_dataset)))
@@ -481,7 +502,8 @@ def main() -> None:
     if using_mock and args.epochs is None:
         epochs = 5
     scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=max(1, epochs), eta_min=1e-6)
-    criterion = nn.CrossEntropyLoss(ignore_index=pad_idx)
+    label_smoothing = float(t_cfg.get("label_smoothing", 0.0))
+    criterion = nn.CrossEntropyLoss(ignore_index=pad_idx, label_smoothing=label_smoothing)
 
     total_params = sum(p.numel() for p in encoder.parameters()) + sum(p.numel() for p in decoder.parameters())
     trainable_param_count = sum(p.numel() for p in get_trainable_params(encoder, decoder))
@@ -564,7 +586,15 @@ def main() -> None:
                 optimizer=optimizer,
                 epoch=epoch,
                 val_loss=val_loss,
-                extra={"model_type": "transformer", "vocab_size": vocab_size},
+                extra={
+                    "model_type": "transformer",
+                    "vocab_size": vocab_size,
+                    "num_layers": t_cfg.get("num_layers", 4),
+                    "dim_feedforward": t_cfg.get("dim_feedforward", 2048),
+                    "dropout": t_cfg.get("dropout", 0.1),
+                    "label_smoothing": label_smoothing,
+                    "augment": use_augment,
+                },
             )
             print(f"  ==> Đã lưu best checkpoint (val_loss: {val_loss:.4f}) vào: {checkpoint_path}")
         else:
@@ -621,6 +651,12 @@ def main() -> None:
         "best_val_loss": best_val_loss,
         "loss_reduced": train_losses[-1] < train_losses[0],
         "beam_size": args.beam_size,
+        "num_layers": t_cfg.get("num_layers", 4),
+        "dim_feedforward": t_cfg.get("dim_feedforward", 2048),
+        "dropout": t_cfg.get("dropout", 0.1),
+        "weight_decay": weight_decay,
+        "label_smoothing": label_smoothing,
+        "augment": use_augment,
         "mock_dataset": using_mock,
     }
     save_experimental_evidence(

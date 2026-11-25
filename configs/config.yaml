@@ -34,6 +34,8 @@ transformer:
   lr_encoder: 0.00005
   lr_decoder: 0.0002
   weight_decay: 0.0001
+  label_smoothing: 0.1
+  augment: false
   grad_clip: 1.0
   checkpoint_path: "checkpoints/transformer_best.pt"
   loss_plot_path: "outputs/transformer_loss_curve.png"

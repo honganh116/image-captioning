@@ -20,6 +20,7 @@ import torch
 import yaml
 from PIL import Image
 
+from datasets.dataset import ImageCaptionDataset
 from datasets.vocab import Vocabulary
 from demo import MODE_BASELINE, MODE_BOTH, MODE_TRANSFORMER, run_caption_inference
 from models.baseline_lstm import LSTMDecoder
@@ -43,7 +44,7 @@ def test_transformer_cross_attention_extraction() -> None:
         assert alpha.shape == (49,), f"Sai shape Cross-Attention: {alpha.shape}"
         assert abs(alpha.sum().item() - 1.0) < 1e-4, f"Tổng trọng số chú ý phải = 1.0, nhận {alpha.sum().item()}"
     assert decoder.extract_cross_attention(memory, [], sos_idx=1, pad_idx=0) == []
-    print("[PASS] 1/4: TransformerDecoderModel.extract_cross_attention (49 vùng 7x7, tổng xác suất = 1.0)")
+    print("[PASS] 1/6: TransformerDecoderModel.extract_cross_attention (49 vùng 7x7, tổng xác suất = 1.0)")
 
 
 def test_transformer_predictor_and_demo_modes() -> None:
@@ -91,7 +92,7 @@ def test_transformer_predictor_and_demo_modes() -> None:
         pred = TransformerPredictor(config_path=cfg_path, checkpoint_path=t_ckpt, device="cpu")
         greedy_res = pred.predict_with_details(rgba_img, beam_size=1, max_len=10)
         assert greedy_res["strategy"] == "Greedy" and greedy_res["latency_ms"] >= 0
-        print(f"[PASS] 2/4: TransformerPredictor & predict_transformer (Greedy + Beam-3 + RGBA + Cross-Attention {attn_img.size})")
+        print(f"[PASS] 2/6: TransformerPredictor & predict_transformer (Greedy + Beam-3 + RGBA + Cross-Attention {attn_img.size})")
 
         # Kiểm tra cả 3 chế độ của demo.run_caption_inference
         tf_t, tf_i, bl_t, bl_i, summary = run_caption_inference(
@@ -111,7 +112,7 @@ def test_transformer_predictor_and_demo_modes() -> None:
             config_path=cfg_path, baseline_ckpt=b_ckpt, transformer_ckpt=t_ckpt,
         )
         assert tf_none_i is None and bl_only_i is not None
-        print("[PASS] 3/4: demo.run_caption_inference hoạt động đủ 3 chế độ (So sánh / Transformer / Baseline)")
+        print("[PASS] 3/6: demo.run_caption_inference hoạt động đủ 3 chế độ (So sánh / Transformer / Baseline)")
 
 
 def test_compare_models_cards_and_cross_attention() -> None:
@@ -131,7 +132,55 @@ def test_compare_models_cards_and_cross_attention() -> None:
             report = json.load(f)
         sample = report["samples"][0]
         assert "baseline" in sample and "transformer_greedy" in sample and "transformer" in sample
-        print("[PASS] 4/4: compare_models.py xuất đủ Baseline + TF Greedy + TF Beam + Cross-Attention + Comparison Cards")
+        print("[PASS] 4/6: compare_models.py xuất đủ Baseline + TF Greedy + TF Beam + Cross-Attention + Comparison Cards")
+
+
+def test_data_augmentation_dataset() -> None:
+    with tempfile.TemporaryDirectory() as tmp_dir:
+        img = Image.new("RGB", (320, 240), color=(90, 140, 200))
+        img_path = os.path.join(tmp_dir, "aug_sample.jpg")
+        img.save(img_path)
+
+        vocab = Vocabulary(freq_threshold=1)
+        vocab.build_vocabulary(["một vận động viên đang đánh bóng tennis ."])
+        ann = [{"image": "aug_sample.jpg", "caption": "một vận động viên đang đánh bóng tennis ."}]
+
+        ds_eval = ImageCaptionDataset(tmp_dir, ann, vocab, augment=False)
+        ds_aug = ImageCaptionDataset(tmp_dir, ann, vocab, augment=True)
+        t_eval, cap_eval = ds_eval[0]
+        t_aug, cap_aug = ds_aug[0]
+
+        assert t_eval.shape == (3, 224, 224) and t_aug.shape == (3, 224, 224)
+        assert torch.equal(cap_eval, cap_aug)
+        print("[PASS] 5/6: ImageCaptionDataset(augment=True) trả về tensor (3, 224, 224) hợp lệ")
+
+
+def test_no_repeat_ngram_blocking() -> None:
+    """Kiểm chứng no_repeat_ngram_size=3 chặn hoàn toàn lặp 3-gram ở cả Greedy lẫn Beam Search."""
+    decoder = TransformerDecoderModel(
+        vocab_size=20, embed_dim=64, nhead=4, num_layers=1, dim_feedforward=128
+    )
+    decoder.eval()
+
+    # Giả lập logits luôn ưu tiên cứng 1 token (ID=5) để ép trường hợp lặp tối đa
+    def _forced_repeat_forward(memory, tgt, pad_idx=0):
+        bsz, seq_len = tgt.shape
+        logits = torch.full((bsz, seq_len, 20), -10.0, device=tgt.device)
+        logits[:, :, 5] = 10.0
+        logits[:, :, 6] = 8.0
+        logits[:, :, 7] = 6.0
+        logits[:, :, 8] = 4.0
+        logits[:, :, 9] = 2.0
+        return logits
+
+    decoder.forward = _forced_repeat_forward  # type: ignore[method-assign]
+    memory = torch.zeros(1, 49, 64)
+
+    for beam_k in (1, 3):
+        out = decoder.generate(memory, beam_size=beam_k, max_len=12, no_repeat_ngram_size=3)
+        ngrams = [tuple(out[i : i + 3]) for i in range(len(out) - 2)]
+        assert len(ngrams) == len(set(ngrams)), f"Phát hiện lặp 3-gram ở beam={beam_k}: {out}"
+    print("[PASS] 6/6: no_repeat_ngram_size=3 chặn lặp n-gram thành công cho cả Greedy và Beam Search")
 
 
 def main() -> None:
@@ -139,6 +188,8 @@ def main() -> None:
     test_transformer_cross_attention_extraction()
     test_transformer_predictor_and_demo_modes()
     test_compare_models_cards_and_cross_attention()
+    test_data_augmentation_dataset()
+    test_no_repeat_ngram_blocking()
     print("=== TẤT CẢ KIỂM THỬ TUẦN 5 CỦA THÀNH VIÊN 3 ĐẠT [PASS] 100% ===")
 
 
