@@ -3,7 +3,8 @@
 ### 3.1 Bộ dữ liệu UIT-ViIC
 - Gồm 3.850 ảnh thể thao lấy từ MS-COCO (tennis, bóng chày, bóng đá, ...), mỗi ảnh có khoảng 5 câu mô tả tiếng Việt.
 - Chia train/val/test: 2.692 / 924 / 231 ảnh; 13.478 / 4.620 / 1.155 câu.
-- | Tập | Số ảnh | Số caption | Caption/ảnh (TB, min–max) | Độ dài câu (TB, min–max) | Tỷ lệ <unk> |
+  
+|Tập | Số ảnh | Số caption | Caption/ảnh (TB, min–max) | Độ dài câu (TB, min–max) | Tỷ lệ <unk> |
 |---|---:|---:|---|---|---:|
 | train | 2692 | 13478 | 5.01 (4–10) | 11.05 (5–32) | 0.64% |
 | val | 924 | 4620 | 5 (5–5) | 11.08 (6–23) | 0.98% |
@@ -67,7 +68,8 @@ không kèm ảnh, nên ảnh được lấy từ MS-COCO theo `image_id`.
 - Khoảng 21% ảnh test là ảnh ghép 2 khung; các từ "giống", "kép" là <unk> nên mô hình không thể mô tả hiện tượng này.
 - Tách từ không nhất quán: "bóng chày" bị gộp 116 lần / tách 171 lần; "cầm vợt" 22 / 116.
 - Một số lỗi chính tả trong nhãn gốc: "san" → "sân", "dang" → "đang".
-- | # | Ảnh | Chủ đề | Câu tham chiếu (1/5) |
+  
+| # | Ảnh | Chủ đề | Câu tham chiếu (1/5) |
 |---:|---|---|---|
 | 1 | `000000256884.jpg` | Tennis | Người phụ nữ áo đỏ đang nhảy lên đánh trả bóng . |
 | 2 | `000000276420.jpg` | Tennis | Hai hình ảnh giống nhau của người phụ nữ đang cầm vợt tennis đứng khuỵu chân trên sân . |
