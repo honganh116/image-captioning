@@ -15,7 +15,7 @@ Kết quả:
     outputs/error_analysis/error_analysis.md     bảng Markdown để dán vào báo cáo
 """
 from __future__ import annotations
-
+import re
 import argparse
 import json
 import os
@@ -112,7 +112,7 @@ def find_complex_images(items: list[dict], extra_images: list[str]) -> list[dict
     hits: dict[str, dict] = {}
     for it in items:
         cap = it["caption"].lower()
-        kws = [k for k in COMPLEX_KEYWORDS if k in cap]
+        kws = [k for k in COMPLEX_KEYWORDS if re.search(rf"\b{re.escape(k)}\b", cap)]
         if kws or it["image"] in extra_images:
             entry = hits.setdefault(it["image"], {"image": it["image"], "keywords": set(), "captions": []})
             entry["keywords"].update(kws)

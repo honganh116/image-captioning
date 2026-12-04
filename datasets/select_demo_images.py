@@ -28,21 +28,19 @@ HARD = "Ảnh khó / nhiều vật thể / ghép khung"
 TOPIC_KEYWORDS = {
     "Bóng bầu dục": ["bầu dục"],
     "Bóng rổ": ["bóng rổ"],
-    "Trượt ván": ["trượt ván", "ván trượt"],
     "Bóng đá": ["bóng đá", "quả banh"],
     "Bóng chày": ["bóng chày"],
     "Tennis": ["tennis", "quần vợt"],
 }
 
-# Chỉ tiêu số ảnh mỗi chủ đề (tổng 14)
+# Chỉ tiêu số ảnh mỗi chủ đề (tổng 14). Tập test UIT-ViIC không có ảnh trượt ván.
 QUOTA = {
     "Tennis": 3,
     "Bóng chày": 3,
     "Bóng đá": 2,
-    "Bóng bầu dục": 2,
+    "Bóng bầu dục": 1,
     "Bóng rổ": 1,
-    "Trượt ván": 1,
-    HARD: 3,
+    HARD: 4,
 }
 
 # Ảnh đã dùng ở compare_models.py / eval_results.json -> ghim trước để nhóm dùng thống nhất
@@ -50,6 +48,7 @@ PINNED = {
     "000000319731.jpg": HARD,       # ảnh kép tennis
     "000000123697.jpg": HARD,       # poster ghép nhiều khung
     "000000520457.jpg": HARD,       # trẻ em + tấm bảng mô hình, hậu cảnh phức tạp
+    "000000032603.jpg": HARD,       # thùng gỗ nhiều dụng cụ thể thao, nhiều <unk> nhất tập test
     "000000256884.jpg": "Tennis",
     "000000276420.jpg": "Tennis",
     "000000304473.jpg": "Bóng chày",

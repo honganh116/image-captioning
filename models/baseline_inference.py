@@ -14,6 +14,7 @@ import torchvision.transforms as transforms
 from PIL import Image
 
 from datasets.vocab import Vocabulary
+from datasets.image_utils import load_user_image
 from models.baseline_lstm import LSTMDecoder
 from models.encoder import CNNEncoder
 from utils.checkpoints import load_checkpoint
@@ -34,14 +35,7 @@ def get_image_transform() -> transforms.Compose:
 
 def _coerce_pil_image(image: Image.Image | np.ndarray | str) -> Image.Image:
     """Chuyển đổi đầu vào (PIL, numpy array từ Gradio hoặc đường dẫn file) về ảnh RGB."""
-    if isinstance(image, Image.Image):
-        return image.convert("RGB")
-    if isinstance(image, np.ndarray):
-        return Image.fromarray(image).convert("RGB")
-    if isinstance(image, str):
-        return Image.open(image).convert("RGB")
-    raise TypeError(f"Không hỗ trợ kiểu ảnh đầu vào: {type(image)}")
-
+    return load_user_image(image)
 
 class BaselinePredictor:
     """Bộ suy luận đã nạp sẵn trọng số Baseline để tái sử dụng nhanh trên Demo/Compare."""
