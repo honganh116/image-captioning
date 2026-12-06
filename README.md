@@ -4,7 +4,17 @@
 
 ---
 
-## 1. Kiến trúc & Điểm nổi bật
+## 1. Thành viên & Nhiệm vụ chính
+
+| Thành viên | MSSV / Liên hệ | Vai trò & Nhiệm vụ chính | Module / Sản phẩm phụ trách |
+| :--- | :--- | :--- | :--- |
+| **Nguyễn Đức Bình** (TV1) | `24022269`<br>`24022269@vnu.edu.vn` | • Xây dựng pipeline dữ liệu UIT-ViIC (ghép ảnh MS-COCO, làm sạch câu lỗi, kiểm tra rò rỉ 0%).<br>• Cài đặt tách từ `underthesea`, `Vocabulary`, `ImageCaptionDataset` và `CollateFn`.<br>• Chuẩn hóa ảnh người dùng tải lên Demo (EXIF, RGBA, 16-bit, thu nhỏ ảnh lớn); phân tích lỗi `<unk>` / tách từ & chọn bộ ảnh mẫu kiểm thử. | `datasets/prepare_uitviic.py`, `datasets/vocab.py`, `datasets/dataset.py`, `datasets/verify_data.py`, `datasets/data_stats.py`, `datasets/image_utils.py`, `datasets/error_analysis.py`, `datasets/select_demo_images.py`, `tests/test_data.py`, `tests/test_image_preprocess.py`, `docs/week5/*` |
+| **Phạm Gia Bảo** (TV2) | `24022267`<br>`24022267@vnu.edu.vn` | • Xây dựng bộ mã hóa `CNNEncoder` (ResNet-50, đóng băng `BatchNorm2d`, hỗ trợ fine-tune `layer4`).<br>• Cài đặt mô hình cơ sở `BahdanauAttention + LSTMDecoder` và script huấn luyện Baseline.<br>• Huấn luyện Baseline Frozen vs. Fine-tune, trực quan hóa bản đồ nhiệt chú ý $7\times 7$, viết wrapper suy luận Baseline & phân tích định tính Attention. | `models/encoder.py`, `models/baseline_lstm.py`, `models/baseline_inference.py`, `train_baseline.py`, `utils/visualizer.py`, `compare_models.py` (nhánh Baseline), `tests/test_baseline.py`, `tests/test_week5_baseline.py`, `outputs/baseline_qualitative_analysis.md` |
+| **Nguyễn Hồng Anh** (TV3 — Nhóm trưởng) | `24022255`<br>`24022255@vnu.edu.vn` | • Cài đặt mô hình đề xuất `Pre-LN TransformerDecoderModel` (`Visual-PE`, `Causal Mask`, Batched Beam Search, GNMT Length Penalty, chặn lặp $n$-gram).<br>• Xây dựng pipeline huấn luyện & Ablation (`train_transformer.py`: feature cache, early stopping, augmentation, label smoothing).<br>• Tự cài đặt BLEU-1..4 & CIDEr-D khớp `pycocoevalcap`, đánh giá định lượng, xây dựng Web Demo Gradio kèm **Out-of-Domain Detector**, đồng bộ repo và tổng hợp báo cáo ACL. | `models/transformer_dec.py`, `models/transformer_inference.py`, `train_transformer.py`, `metrics/*`, `evaluate.py`, `compare_models.py`, `demo.py`, `utils/ood_detector.py`, `utils/experiment.py`, `tests/test_transformer.py`, `tests/test_train_pipeline.py`, `tests/test_metrics.py`, `tests/test_demo.py`, `docs/week6/report_acl/*` |
+
+---
+
+## 2. Kiến trúc & Điểm nổi bật
 
 Hệ thống sử dụng kiến trúc **Encoder–Decoder** trích xuất lưới đặc trưng không gian $7 \times 7 = 49$ vùng ảnh từ **ResNet-50** (`CNNEncoder`, giữ nguyên thống kê `BatchNorm2d` ở chế độ `eval()` khi huấn luyện):
 
@@ -19,7 +29,7 @@ Hệ thống sử dụng kiến trúc **Encoder–Decoder** trích xuất lướ
 
 ---
 
-## 2. Dữ liệu UIT-ViIC & Tiền xử lý
+## 3. Dữ liệu UIT-ViIC & Tiền xử lý
 
 Bộ dữ liệu ảnh chú thích tiếng Việt **UIT-ViIC** được chuẩn hóa và tách biệt hoàn toàn theo ID ảnh (**0% rò rỉ dữ liệu** giữa Train / Val / Test):
 
@@ -33,7 +43,7 @@ Bộ dữ liệu ảnh chú thích tiếng Việt **UIT-ViIC** được chuẩn 
 
 ---
 
-## 3. Kết quả thực nghiệm trên 231 ảnh Test UIT-ViIC
+## 4. Kết quả thực nghiệm trên 231 ảnh Test UIT-ViIC
 
 Các chỉ số **BLEU-1..4** và **CIDEr-D** tự cài đặt trong `metrics/` đã được đối chiếu chéo với `pycocoevalcap` với sai số $\le 6.3 \times 10^{-11}$ (BLEU) và $\le 1.2 \times 10^{-16}$ (CIDEr-D):
 
@@ -52,17 +62,25 @@ Các chỉ số **BLEU-1..4** và **CIDEr-D** tự cài đặt trong `metrics/` 
 
 ---
 
-## 4. Cấu trúc thư mục
+## 5. Cấu trúc thư mục
 
 ```text
 image-captioning-vi/
 ├── configs/
 │   └── config.yaml                # Cấu hình dữ liệu, kiến trúc & siêu tham số train
 ├── datasets/
+│   ├── prepare_uitviic.py         # Ghép & tải ảnh MS-COCO cho tập UIT-ViIC
+│   ├── build_vocab.py             # Tạo file từ điển vocab.pkl từ tập Train
 │   ├── vocab.py                   # Bộ tách từ underthesea & từ điển Vocabulary
 │   ├── dataset.py                 # ImageCaptionDataset (hỗ trợ augment=True/False) & CollateFn
+│   ├── image_utils.py             # Chuẩn hóa ảnh upload Demo (EXIF, RGBA, 16-bit, thu nhỏ ảnh)
 │   ├── verify_data.py             # Kiểm tra tính toàn vẹn & chống rò rỉ dữ liệu Train/Val/Test
-│   └── data_stats.py              # Xuất bảng thống kê dữ liệu JSON/Markdown
+│   ├── data_stats.py              # Xuất bảng thống kê dữ liệu JSON/Markdown
+│   ├── error_analysis.py          # Phân tích lỗi <unk>, tách từ ghép underthesea & ảnh ghép
+│   └── select_demo_images.py      # Chọn bộ 14 ảnh đại diện cho Demo & Báo cáo
+├── docs/
+│   ├── week5/                     # Tài liệu tiền xử lý, mẫu demo & phân tích lỗi dữ liệu
+│   └── week6/                     # Báo cáo cuối chuẩn LaTeX ACL 8 trang & hướng dẫn Overleaf
 ├── models/
 │   ├── encoder.py                 # CNNEncoder (ResNet-50, giữ BatchNorm2d đóng băng)
 │   ├── baseline_lstm.py           # Bahdanau Attention + LSTM Decoder
@@ -78,7 +96,7 @@ image-captioning-vi/
 │   ├── experiment.py              # Quản lý split, mock dataset & xuất bằng chứng thực nghiệm
 │   ├── visualizer.py              # Vẽ loss curve & bản đồ nhiệt Attention 7x7 (thread-safe)
 │   └── ood_detector.py            # Out-of-Domain Detector (ResNet-50 ImageNet + độ tương đồng + độ tin cậy)
-├── tests/                         # Bộ kiểm thử tự động từ Tuần 1 đến Tuần 5
+├── tests/                         # Bộ kiểm thử tự động từ Tuần 1 đến Tuần 6
 ├── train_baseline.py              # Huấn luyện & Ablation mô hình Baseline LSTM
 ├── train_transformer.py           # Huấn luyện, Ablation & Regularization mô hình Transformer
 ├── evaluate.py                    # Đánh giá định lượng & xuất bảng LaTeX/biểu đồ
@@ -89,7 +107,7 @@ image-captioning-vi/
 
 ---
 
-## 5. Cài đặt môi trường
+## 6. Cài đặt môi trường
 
 Yêu cầu Python 3.10+:
 
@@ -101,9 +119,9 @@ Chuẩn bị dữ liệu thật vào thư mục `data/uit-viic/` (`images/`, `ca
 
 ---
 
-## 6. Hướng dẫn sử dụng
+## 7. Hướng dẫn sử dụng
 
-### 6.1. Chạy Web Demo Gradio tương tác
+### 7.1. Chạy Web Demo Gradio tương tác
 ```bash
 python demo.py --config configs/config.yaml --port 7860
 ```
@@ -111,9 +129,10 @@ Tính năng trên giao diện:
 - Chọn chế độ: **So sánh cả hai**, **chỉ Proposed Transformer**, hoặc **chỉ Baseline LSTM**.
 - Chọn phiên bản checkpoint (**Frozen ResNet-50** hoặc **Fine-tune Layer4** nếu có trong `checkpoints/`).
 - Tùy chỉnh **Beam Size (`1..5`)**, **độ dài câu tối đa**, **GNMT Length Penalty (`alpha`)** và **chặn lặp cụm từ (`no_repeat_ngram_size`)**.
+- **Chuẩn hóa ảnh đầu vào (`datasets/image_utils.py`):** Tự động xoay ảnh theo EXIF, ghép nền trắng cho ảnh PNG/RGBA trong suốt, đưa mọi chế độ ảnh về RGB 8-bit và thu nhỏ ảnh $>1024\text{ px}$.
 - **Out-of-Domain Detector (`utils/ood_detector.py`):** Tự động kiểm tra xem ảnh tải lên có thuộc miền thể thao UIT-ViIC hay không bằng ResNet-50 ImageNet-1K, độ tương đồng miền và độ tin cậy Decoder, giúp gắn cảnh báo rõ với ảnh ngoài miền (chân dung, thú cưng không thuộc bối cảnh thể thao...).
 
-### 6.2. Đánh giá định lượng & xuất bảng LaTeX (`evaluate.py`)
+### 7.2. Đánh giá định lượng & xuất bảng LaTeX (`evaluate.py`)
 ```bash
 # Đánh giá đầy đủ Baseline vs. Proposed Transformer (Greedy, Beam-3, Beam-5)
 python evaluate.py --config configs/config.yaml --beam-sizes 1 3 5 --output-dir outputs/eval_final
@@ -124,13 +143,17 @@ python evaluate.py --config configs/config.yaml --skip-baseline \
   --beam-sizes 1 3 5 --no-repeat-ngram 3 --output-dir outputs/eval_tf_finetune
 ```
 
-### 6.3. Xuất báo cáo & thẻ ảnh so sánh định tính (`compare_models.py`)
+### 7.3. Xuất báo cáo định tính & Phân tích lỗi dữ liệu
 ```bash
+# So sánh song song Baseline vs. Transformer và vẽ Comparison Cards
 python compare_models.py --config configs/config.yaml --num-samples 8 --output-dir outputs/compare_models_v2
-```
-Kết quả xuất gồm: `comparison_report.json`, `comparison_report.md`, `attention_maps/`, `transformer_attention_maps/` và `comparison_cards/`.
 
-### 6.4. Huấn luyện mô hình (`train_baseline.py`, `train_transformer.py`)
+# Phân tích lỗi <unk>, tách từ ghép underthesea & chọn bộ ảnh đại diện
+python -m datasets.error_analysis --config configs/config.yaml --eval-results outputs/eval_final/eval_results.json
+python -m datasets.select_demo_images --config configs/config.yaml --eval-results outputs/eval_final/eval_results.json
+```
+
+### 7.4. Huấn luyện mô hình (`train_baseline.py`, `train_transformer.py`)
 ```bash
 # Kiểm tra nhanh luồng dữ liệu & mô hình (mock)
 python train_transformer.py --sanity-check
@@ -153,11 +176,12 @@ python train_transformer.py --config configs/config.yaml \
 
 ---
 
-## 7. Kiểm thử tự động
+## 8. Kiểm thử tự động
 
 ```bash
 python -m datasets.verify_data --strict
 python -m tests.test_data
+python -m tests.test_image_preprocess
 python -m tests.test_transformer
 python -m tests.test_train_pipeline
 python -m tests.test_metrics
@@ -167,6 +191,7 @@ python -m tests.test_demo
 
 ---
 
-## 8. Giới hạn miền dữ liệu (Limitations)
+## 9. Báo cáo cuối & Giới hạn miền dữ liệu
 
-Tập huấn luyện **UIT-ViIC** tập trung chủ yếu vào bối cảnh thể thao ngoài trời (từ `"tennis"` xuất hiện 6,650 lần và `"bóng chày"` xuất hiện 3,262 lần trong tổng số 13,478 câu chú thích) với bộ từ điển **678 từ**. Vì vậy, khi chạy trên ảnh ngoài miền (chân dung selfie, thú cưng đời thường, đồ vật trong nhà...), mô hình tự huấn luyện từ đầu có thể thiên lệch từ vựng về thể thao. Web Demo (`demo.py`) đã tích hợp **Out-of-Domain Detector** để cảnh báo tự động các trường hợp này kèm nhãn gợi ý từ ResNet-50 ImageNet-1K.
+- **Báo cáo cuối chuẩn ACL (Tuần 6):** Mã nguồn LaTeX và hướng dẫn biên dịch trên Overleaf được lưu tại [docs/week6/report_acl/main.tex](docs/week6/report_acl/main.tex) và [docs/week6/README.md](docs/week6/README.md).
+- **Giới hạn miền dữ liệu (Limitations):** Tập huấn luyện **UIT-ViIC** tập trung chủ yếu vào bối cảnh thể thao ngoài trời (từ `"tennis"` xuất hiện 6,650 lần và `"bóng chày"` xuất hiện 3,262 lần trong tổng số 13,478 câu chú thích) với bộ từ điển **678 từ**. Vì vậy, khi chạy trên ảnh ngoài miền (chân dung selfie, thú cưng đời thường, đồ vật trong nhà...), mô hình tự huấn luyện từ đầu có thể thiên lệch từ vựng về thể thao. Web Demo (`demo.py`) đã tích hợp **Out-of-Domain Detector** để cảnh báo tự động các trường hợp này kèm nhãn gợi ý từ ResNet-50 ImageNet-1K.
