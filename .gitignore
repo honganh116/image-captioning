@@ -12,5 +12,6 @@ outputs/
 *.jpg
 *.jpeg
 *.png
+!docs/week6/report_acl/figures/*.png
 uit-viic/images/
 .venv/

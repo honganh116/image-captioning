@@ -1,41 +1,132 @@
+\begin{filecontents*}{custom.bib}
+@inproceedings{xu2015show,
+  title={Show, attend and tell: Neural image caption generation with visual attention},
+  author={Xu, Kelvin and Ba, Jimmy and Kiros, Ryan and Cho, Kyunghyun and Courville, Aaron and Salakhudinov, Ruslan and Zemel, Rich and Bengio, Yoshua},
+  booktitle={Proceedings of the 32nd International Conference on Machine Learning (ICML)},
+  pages={2048--2057},
+  year={2015}
+}
+
+@inproceedings{bahdanau2015neural,
+  title={Neural machine translation by jointly learning to align and translate},
+  author={Bahdanau, Dzmitry and Cho, Kyunghyun and Bengio, Yoshua},
+  booktitle={International Conference on Learning Representations (ICLR)},
+  year={2015}
+}
+
+@inproceedings{he2016deep,
+  title={Deep residual learning for image recognition},
+  author={He, Kaiming and Zhang, Xiangyu and Ren, Shaoqing and Sun, Jian},
+  booktitle={Proceedings of the IEEE Conference on Computer Vision and Pattern Recognition (CVPR)},
+  pages={770--778},
+  year={2016}
+}
+
+@inproceedings{vaswani2017attention,
+  title={Attention is all you need},
+  author={Vaswani, Ashish and Shazeer, Noam and Parmar, Niki and Uszkoreit, Jakob and Jones, Llion and Gomez, Aidan N and Kaiser, {\L}ukasz and Polosukhin, Illia},
+  booktitle={Advances in Neural Information Processing Systems (NeurIPS)},
+  volume={30},
+  year={2017}
+}
+
+@article{wu2016google,
+  title={Google's neural machine translation system: Bridging the gap between human and machine translation},
+  author={Wu, Yonghui and Schuster, Mike and Chen, Zhifeng and Le, Quoc V and Norouzi, Mohammad and Macherey, Wolfgang and Krikun, Maxim and Cao, Yuan and Gao, Qin and Macherey, Klaus and others},
+  journal={arXiv preprint arXiv:1609.08144},
+  year={2016}
+}
+
+@inproceedings{xiong2020layer,
+  title={On layer normalization in the transformer architecture},
+  author={Xiong, Ruibin and Yang, Yunchang and He, Di and Zheng, Kai and Zheng, Shuxin and Xing, Chen and Zhang, Huishuai and Lan, Yanyan and Wang, Liwei and Liu, Tie-Yan},
+  booktitle={Proceedings of the 37th International Conference on Machine Learning (ICML)},
+  pages={10524--10533},
+  year={2020}
+}
+
+@inproceedings{papineni2002bleu,
+  title={{BLEU}: a method for automatic evaluation of machine translation},
+  author={Papineni, Kishore and Roukos, Salim and Ward, Todd and Zhu, Wei-Jing},
+  booktitle={Proceedings of the 40th Annual Meeting of the Association for Computational Linguistics (ACL)},
+  pages={311--318},
+  year={2002}
+}
+
+@inproceedings{vedantam2015cider,
+  title={{CIDEr}: Consensus-based image description evaluation},
+  author={Vedantam, Ramakrishna and Lawrence Zitnick, C and Parikh, Devi},
+  booktitle={Proceedings of the IEEE Conference on Computer Vision and Pattern Recognition (CVPR)},
+  pages={4566--4575},
+  year={2015}
+}
+
+@inproceedings{lam2020uitviic,
+  title={{UIT-ViIC}: A dataset for the first evaluation on {V}ietnamese image captioning},
+  author={Lam, Quan Hoang and Le, Quang Duy and Nguyen, Van Kiet and Nguyen, Ngan Luu-Thuy},
+  booktitle={Proceedings of the 7th NAFOSTED Conference on Information and Computer Science (NICS)},
+  pages={174--179},
+  year={2020},
+  organization={IEEE}
+}
+
+@article{nguyen2021ktvic,
+  title={{KTVIC}: A {V}ietnamese image captioning dataset on the life domain},
+  author={Nguyen, Anh-Tu and Ha, Minh-Triet and Nguyen, Van-Kiet},
+  journal={IEEE Access},
+  volume={9},
+  pages={107901--107913},
+  year={2021}
+}
+\end{filecontents*}
+
 \documentclass[11pt,a4paper]{article}
-\usepackage[final]{acl}
 
-% Biên dịch trên Overleaf bằng XeLaTeX hoặc LuaLaTeX để hỗ trợ đầy đủ tiếng Việt
-\usepackage{fontspec}
-\usepackage{polyglossia}
-\setdefaultlanguage{vietnamese}
+% Hỗ trợ biên dịch tiếng Việt trên cả pdfLaTeX (mặc định Overleaf) lẫn XeLaTeX/LuaLaTeX
+\usepackage{iftex}
+\ifPDFTeX
+  \usepackage[utf8]{inputenc}
+  \usepackage[T5]{fontenc}
+  \usepackage[vietnamese]{babel}
+\else
+  \usepackage{fontspec}
+  \usepackage{polyglossia}
+  \setdefaultlanguage{vietnamese}
+\fi
 
-\usepackage{times}
+% Dùng style ACL chính thức nếu có acl.sty; tự động fallback sang bố cục 2 cột chuẩn nếu dùng project Overleaf trống
+\IfFileExists{acl.sty}{%
+  \usepackage[final]{acl}%
+  \usepackage{times}%
+}{%
+  \usepackage[a4paper,margin=2.0cm,columnsep=0.6cm]{geometry}%
+  \usepackage{natbib}%
+  \usepackage{xcolor}%
+  \usepackage[colorlinks=true,linkcolor=blue!50!black,citecolor=blue!50!black,urlcolor=blue!50!black]{hyperref}%
+  \providecommand{\And}{\and}%
+  \twocolumn
+  \bibliographystyle{plainnat}%
+}
+
 \usepackage{latexsym}
 \usepackage{amsmath,amssymb}
 \usepackage{booktabs}
 \usepackage{multirow}
 \usepackage{graphicx}
 \usepackage{microtype}
-\usepackage{url}
+\emergencystretch 4em
 
-% Macro chèn hình an toàn: nếu chưa upload thư mục figures/ lên Overleaf vẫn biên dịch được
+% Macro chèn hình an toàn: dùng \detokenize để không lỗi ký tự '_' trong tên file
 \newcommand{\safeincludegraphics}[2][width=\linewidth]{%
   \IfFileExists{#2}{\includegraphics[#1]{#2}}{%
-    \fbox{\parbox{0.94\linewidth}{\centering\small\textit{Chèn hình: \texttt{#2} (xem hướng dẫn sao chép từ \texttt{outputs/} trong \texttt{docs/week6/README.md})}}}%
+    \fbox{\parbox{0.92\columnwidth}{\centering\small\textit{Chèn hình từ \texttt{outputs/}:}\\[2pt]{\footnotesize\texttt{\detokenize{#2}}}}}%
   }%
 }
 
 \title{Hệ thống Sinh Chú thích Ảnh Tiếng Việt:\\Đối sánh Kiến trúc CNN--LSTM Attention và Pre-LN Transformer Decoder}
 
 \author{
-  \textbf{Nguyễn Đức Bình (TV1)} \\
-  MSSV: 24022269 \\
-  \texttt{24022269@vnu.edu.vn}
-  \And
-  \textbf{Phạm Gia Bảo (TV2)} \\
-  MSSV: 24022267 \\
-  \texttt{24022267@vnu.edu.vn}
-  \And
-  \textbf{Nguyễn Hồng Anh (TV3)\thanks{\ Nhóm trưởng / Đại diện liên hệ.}} \\
-  MSSV: 24022255 \\
-  \texttt{24022255@vnu.edu.vn}
+  {\small \mbox{\textbf{Nguyễn Đức Bình} - 24022269} \enspace\textbar\enspace \mbox{\textbf{Phạm Gia Bảo} - 24022267} \enspace\textbar\enspace \mbox{\textbf{Nguyễn Hồng Anh}\thanks{\ Nhóm trưởng / Đại diện liên hệ.} - 24022255}}
 }
 
 \begin{document}
@@ -67,12 +158,11 @@ Kiến trúc \textit{Show, Attend and Tell} \citep{xu2015show} đặt nền món
 \subsection{Bộ dữ liệu UIT-ViIC và Làm sạch}
 Nhóm sử dụng tập UIT-ViIC \citep{lam2020uitviic} xây dựng trên nền ảnh MS-COCO. Qua công cụ \texttt{datasets/prepare\_uitviic.py}, trong tổng số 3.850 ảnh gốc, có 1.150 ảnh được đối chiếu từ thư mục COCO \texttt{val2014} cục bộ và 2.700 ảnh còn lại được tải tự động qua trường \texttt{coco\_url} ($\approx 432\text{ MB}$), đặt tên thống nhất 12 chữ số (ví dụ \texttt{000000205086.jpg}).
 
-Quá trình làm sạch loại bỏ khoảng trắng thừa và lọc bỏ các câu chú thích hỏng có ít hơn 3 từ. Riêng tập Train phát hiện đúng 3 câu bị gán nhãn dở (\texttt{`}, \texttt{]}, \texttt{Ng}) tương ứng 3 ảnh chỉ có 1 caption, nên tập Train giảm từ 2.695 xuống còn 2.692 ảnh (13.481 $\rightarrow$ 13.478 câu); tập Validation (924 ảnh) và Test (231 ảnh) giữ nguyên hoàn toàn. Kết quả kiểm tra bằng \texttt{datasets/verify\_data.py --strict} xác nhận 0 ảnh thiếu và giao giữa ba tập Train/Val/Test bằng 0 (0\% rò rỉ dữ liệu). Thống kê chi tiết trình bày trong Bảng~\ref{tab:dataset}.
+Quá trình làm sạch loại bỏ khoảng trắng thừa và lọc bỏ các câu chú thích hỏng có ít hơn 3 từ. Riêng tập Train phát hiện đúng 3 câu bị gán nhãn dở (\textasciigrave, \texttt{]}, \texttt{Ng}) tương ứng 3 ảnh chỉ có 1 caption, nên tập Train giảm từ 2.695 xuống còn 2.692 ảnh (13.481 $\rightarrow$ 13.478 câu); tập Validation (924 ảnh) và Test (231 ảnh) giữ nguyên hoàn toàn. Kết quả kiểm tra bằng \texttt{datasets/verify\_data.py --strict} xác nhận 0 ảnh thiếu và giao giữa ba tập Train/Val/Test bằng 0 (0\% rò rỉ dữ liệu). Thống kê chi tiết trình bày trong Bảng~\ref{tab:dataset}.
 
 \begin{table}[t]
 \centering
-\small
-\setlength{\tabcolsep}{3.5pt}
+\resizebox{\columnwidth}{!}{%
 \begin{tabular}{lccccc}
 \toprule
 \textbf{Tập} & \textbf{Ảnh} & \textbf{Câu} & \textbf{Câu/ảnh} & \textbf{Độ dài TB} & \textbf{Tỉ lệ \texttt{<unk>}} \\
@@ -81,7 +171,8 @@ Train & 2.692 & 13.478 & 5,01 (4--10) & 11,05 (5--32) & 0,64\% \\
 Val   & 924   & 4.620  & 5,00 (5--5)  & 11,08 (6--23) & 0,98\% \\
 Test  & 231   & 1.155  & 5,00 (5--5)  & 11,25 (6--21) & 1,43\% \\
 \bottomrule
-\end{tabular}
+\end{tabular}%
+}
 \caption{Thống kê bộ dữ liệu UIT-ViIC sau làm sạch (từ điển xây từ tập Train gồm 678 token, ngưỡng tần suất $\ge 3$).}
 \label{tab:dataset}
 \end{table}
@@ -111,7 +202,7 @@ Nhằm khắc phục nút thắt tuần tự của LSTM và tận dụng liên k
 \begin{itemize}
     \item \textbf{Visual Positional Embedding (\textit{Visual-PE}):} Vì việc trải phẳng lưới $7\times 7$ làm mất tọa độ hai chiều của 49 vùng ảnh, mô hình cộng trực tiếp tham số vị trí học được $P_{\text{vis}} \in \mathbb{R}^{49 \times 512}$ (khởi tạo $\mathcal{N}(0, 0.02)$) vào ma trận đặc trưng $V$ trước khi đưa vào Cross-Attention.
     \item \textbf{Sinusoidal Positional Encoding:} Nhúng từ mục tiêu với \texttt{padding\_idx=0} được nhân hệ số $\sqrt{d_{\text{model}}}$ ($\approx 22.63$) để cân bằng biên độ trước khi cộng mã hóa vị trí hàm $\sin/\cos$.
-    \item \textbf{Cấu trúc Pre-LayerNorm & Mặt nạ Boolean:} Mỗi tầng dùng \texttt{norm\_first=True} kèm \texttt{LayerNorm} cuối cùng nhằm ổn định dòng gradient. Quá trình \textit{Teacher Forcing} cắt đầu vào \texttt{tgt\_input = captions[:, :-1]} và nhãn \texttt{targets = captions[:, 1:]}, sử dụng mặt nạ nhân quả tam giác trên \texttt{tgt\_mask} kiểu \texttt{bool} kết hợp \texttt{tgt\_key\_padding\_mask} kiểu \texttt{bool} để kích hoạt nhân tính toán song song SDPA trong PyTorch.
+    \item \textbf{Cấu trúc Pre-LayerNorm \& Mặt nạ Boolean:} Mỗi tầng dùng \texttt{norm\_first=True} kèm \texttt{LayerNorm} cuối cùng nhằm ổn định dòng gradient. Quá trình \textit{Teacher Forcing} cắt đầu vào \texttt{tgt\_input = captions[:, :-1]} và nhãn \texttt{targets = captions[:, 1:]}, sử dụng mặt nạ nhân quả tam giác trên \texttt{tgt\_mask} kiểu \texttt{bool} kết hợp \texttt{tgt\_key\_padding\_mask} kiểu \texttt{bool} để kích hoạt nhân tính toán song song SDPA trong PyTorch.
     \item \textbf{Trích xuất Multi-Head Cross-Attention:} Tách riêng tầng giải mã cuối để lấy trung bình trọng số Cross-Attention trên 49 vùng ảnh ứng với từng token sinh ra.
 \end{itemize}
 
@@ -141,8 +232,7 @@ Bảng~\ref{tab:train_stats} và Hình~\ref{fig:loss_curves} tổng hợp thông
 
 \begin{table}[t]
 \centering
-\small
-\setlength{\tabcolsep}{3pt}
+\resizebox{\columnwidth}{!}{%
 \begin{tabular}{lcccc}
 \toprule
 \textbf{Cấu hình} & \textbf{Trainable} & \textbf{Train Loss} & \textbf{Best Val} & \textbf{Ep.} \\
@@ -152,7 +242,8 @@ Baseline Fine-tune  & 20,62M & 2,014 $\rightarrow$ 0,403 & 1,2723 & 4 \\
 Transformer Frozen  & 18,59M & 1,708 $\rightarrow$ 0,313 & 1,3036 & 3 \\
 Transformer Finetune& 33,53M & 1,704 $\rightarrow$ 0,279 & \textbf{1,2851} & 2 \\
 \bottomrule
-\end{tabular}
+\end{tabular}%
+}
 \caption{Thống kê 4 lượt huấn luyện 20 epoch trên GPU CUDA (tổng tham số Baseline là 29,19M; Transformer là 42,09M).}
 \label{tab:train_stats}
 \end{table}
@@ -169,8 +260,8 @@ Bảng~\ref{tab:main_results} trình bày đầy đủ kết quả trên toàn b
 
 \begin{table*}[t]
 \centering
-\small
-\begin{tabular}{lcccccc}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{lccccc}
 \toprule
 \textbf{Mô hình / Chiến lược} & \textbf{BLEU-1} & \textbf{BLEU-2} & \textbf{BLEU-3} & \textbf{BLEU-4} & \textbf{CIDEr-D} \\
 \midrule
@@ -185,7 +276,8 @@ Proposed Transformer Fine-tune \texttt{layer4} — Greedy (\texttt{no-rep=3}) & 
 Proposed Transformer Fine-tune \texttt{layer4} — Beam-3 (\texttt{no-rep=3}) & 72,23 & 57,86 & 48,25 & 40,14 & 0,9241 \\
 Proposed Transformer Fine-tune \texttt{layer4} — Beam-5 (\texttt{no-rep=3}) & \textbf{72,31} & \textbf{58,18} & \textbf{48,76} & \textbf{40,75} & 0,9284 \\
 \bottomrule
-\end{tabular}
+\end{tabular}%
+}
 \caption{Bảng so sánh định lượng toàn diện trên 231 ảnh Test UIT-ViIC (tách từ \texttt{underthesea}, sai số $\text{MaxDiff\_BLEU} \le 6,3\times 10^{-11}$ và $\text{Diff\_CIDEr} \le 1,2\times 10^{-16}$ so với \texttt{pycocoevalcap}).}
 \label{tab:main_results}
 \end{table*}
@@ -231,9 +323,9 @@ Mô hình hiện tại chỉ được huấn luyện từ đầu trong phạm vi
 
 \section*{Phân công Đóng góp và Khai báo AI}
 \begin{itemize}
-    \item \textbf{Nguyễn Đức Bình (TV1):} Chuẩn bị và làm sạch dữ liệu UIT-ViIC (\texttt{prepare\_uitviic.py}, \texttt{verify\_data.py}, \texttt{data\_stats.py}), \texttt{Vocabulary}/\texttt{Dataset}/\texttt{CollateFn}, phân tích lỗi tách từ \texttt{error\_analysis.py}, chọn bộ ảnh mẫu \texttt{select\_demo\_images.py} và chuẩn hóa ảnh upload \texttt{image\_utils.py}.
-    \item \textbf{Phạm Gia Bảo (TV2):} Xây dựng \texttt{CNNEncoder} (kèm cơ chế đóng băng \texttt{BatchNorm2d}), mô hình Baseline \texttt{BahdanauAttention + LSTMDecoder}, huấn luyện Baseline Frozen/Fine-tune, vẽ Attention và viết \texttt{predict\_baseline} phục vụ Demo/Compare.
-    \item \textbf{Nguyễn Hồng Anh (TV3):} Xây dựng \texttt{TransformerDecoderModel} (Pre-LN, Visual-PE, Beam Search, chặn lặp $n$-gram), pipeline huấn luyện & Ablation (\texttt{train\_transformer.py}), tự cài đặt BLEU/CIDEr-D và \texttt{evaluate.py}, hoàn thiện \texttt{compare\_models.py}, Web Demo \texttt{demo.py} cùng \texttt{OOD Detector}, đồng bộ repo và tổng hợp báo cáo.
+    \item \textbf{Nguyễn Đức Bình:} Chuẩn bị và làm sạch dữ liệu UIT-ViIC (\texttt{prepare\_uitviic.py}, \texttt{verify\_data.py}, \texttt{data\_stats.py}), \texttt{Vocabulary}/\texttt{Dataset}/\texttt{CollateFn}, phân tích lỗi tách từ \texttt{error\_analysis.py}, chọn bộ ảnh mẫu \texttt{select\_demo\_images.py} và chuẩn hóa ảnh upload \texttt{image\_utils.py}.
+    \item \textbf{Phạm Gia Bảo:} Xây dựng \texttt{CNNEncoder} (kèm cơ chế đóng băng \texttt{BatchNorm2d}), mô hình Baseline \texttt{BahdanauAttention + LSTMDecoder}, huấn luyện Baseline Frozen/Fine-tune, vẽ Attention và viết \texttt{predict\_baseline} phục vụ Demo/Compare.
+    \item \textbf{Nguyễn Hồng Anh (Nhóm trưởng):} Xây dựng \texttt{TransformerDecoderModel} (Pre-LN, Visual-PE, Beam Search, chặn lặp $n$-gram), pipeline huấn luyện \& Ablation (\texttt{train\_transformer.py}), tự cài đặt BLEU/CIDEr-D và \texttt{evaluate.py}, hoàn thiện \texttt{compare\_models.py}, Web Demo \texttt{demo.py} cùng \texttt{OOD Detector}, đồng bộ repo và tổng hợp báo cáo.
     \item \textbf{Khai báo sử dụng công cụ AI:} Nhóm sử dụng trợ lý AI trong quá trình lập trình để hỗ trợ rà soát lỗi đồng bộ nhánh, viết khung kiểm thử tự động (\texttt{tests/*}), tối ưu giao diện Gradio (\texttt{demo.py}), gợi ý công cụ \texttt{utils/ood\_detector.py} và hỗ trợ định dạng LaTeX cho báo cáo. Toàn bộ mã nguồn, giả thiết thuật toán và kết quả thực nghiệm đều được các thành viên kiểm tra lại, chạy tái lập trực tiếp trên dữ liệu thật và chịu trách nhiệm hoàn toàn trong phần vấn đáp cá nhân.
 \end{itemize}
 
