@@ -94,12 +94,12 @@
   \setdefaultlanguage{vietnamese}
 \fi
 
-% Dùng style ACL chính thức nếu có acl.sty; tự động fallback sang bố cục 2 cột chuẩn nếu dùng project Overleaf trống
+% Dùng style ACL chính thức nếu có acl.sty; fallback lề 2.5cm hai cột chuẩn ACL A4
 \IfFileExists{acl.sty}{%
   \usepackage[final]{acl}%
   \usepackage{times}%
 }{%
-  \usepackage[a4paper,margin=2.0cm,columnsep=0.6cm]{geometry}%
+  \usepackage[a4paper,margin=2.5cm,columnsep=0.6cm]{geometry}%
   \usepackage{natbib}%
   \usepackage{xcolor}%
   \usepackage[colorlinks=true,linkcolor=blue!50!black,citecolor=blue!50!black,urlcolor=blue!50!black]{hyperref}%
@@ -114,6 +114,8 @@
 \usepackage{multirow}
 \usepackage{graphicx}
 \usepackage{microtype}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,shapes.geometric}
 \emergencystretch 4em
 
 % Macro chèn hình an toàn: dùng \detokenize để không lỗi ký tự '_' trong tên file
@@ -128,37 +130,159 @@
 \author{
   {\small \mbox{\textbf{Nguyễn Đức Bình} - 24022269} \enspace\textbar\enspace \mbox{\textbf{Phạm Gia Bảo} - 24022267} \enspace\textbar\enspace \mbox{\textbf{Nguyễn Hồng Anh}\thanks{\ Nhóm trưởng / Đại diện liên hệ.} - 24022255}}
 }
+\date{}
 
 \begin{document}
 \maketitle
 
+% ==================== 1. ABSTRACT (150-250 từ) ====================
 \begin{abstract}
-Sinh chú thích ảnh tiếng Việt (\textit{Vietnamese Image Captioning}) đòi hỏi mô hình vừa nắm bắt ngữ nghĩa không gian hình ảnh, vừa giải quyết đặc thù từ ghép và trật tự cú pháp tiếng Việt trên ngữ liệu có quy mô khiêm tốn. Trong báo cáo này, nhóm thiết kế, huấn luyện và đối sánh toàn diện hai kiến trúc Mã hóa--Giải mã dùng chung backbone ResNet-50 trên tập dữ liệu chuẩn UIT-ViIC (3.850 ảnh): (1) mô hình Cơ sở (\textit{Baseline}) kết hợp Bahdanau Additive Attention và LSTM, và (2) mô hình Đề xuất sử dụng Pre-LayerNorm Transformer Decoder tích hợp mã hóa vị trí không gian ảnh (\textit{Visual-PE}), giải mã Beam Search kèm GNMT Length Penalty và cơ chế chặn lặp $n$-gram. Trên tập kiểm thử 231 ảnh độc lập (0\% rò rỉ dữ liệu), mô hình Đề xuất (tinh chỉnh tầng \texttt{layer4} của ResNet-50 kết hợp Beam-5) đạt \textbf{BLEU-4 = 40.75} (vượt \textbf{+5.33} điểm so với Baseline \textbf{35.42}), còn cấu hình Greedy chặn lặp 3-gram đạt \textbf{CIDEr-D = 0.9513} (so với Baseline \textbf{0.8995}); bộ độ đo tự cài đặt khớp tuyệt đối với \texttt{pycocoevalcap} ($\text{MaxDiff\_BLEU} \le 6.3\times 10^{-11}$). Nhóm đồng thời thực hiện phân tích lỗi tách từ \texttt{underthesea}, phân tích thiên lệch miền dữ liệu và xây dựng ứng dụng Web Demo Gradio tích hợp cơ chế phát hiện ảnh ngoài miền (\textit{Out-of-Domain Detector}). Mã nguồn công khai tại \url{https://github.com/honganh116/image-captioning}.
+Sinh chú thích ảnh tiếng Việt (\textit{Vietnamese Image Captioning}) đòi hỏi mô hình vừa nắm bắt ngữ nghĩa không gian hình ảnh, vừa giải quyết đặc thù từ ghép và trật tự cú pháp tiếng Việt trên ngữ liệu có quy mô nhỏ. Trong báo cáo này, nhóm thiết kế, huấn luyện và đối sánh toàn diện hai kiến trúc Mã hóa--Giải mã dùng chung backbone ResNet-50 trên tập dữ liệu UIT-ViIC (3.850 ảnh): (1) mô hình Cơ sở (\textit{Baseline}) kết hợp Bahdanau Additive Attention và LSTM, và (2) mô hình Đề xuất sử dụng Pre-LayerNorm Transformer Decoder tích hợp mã hóa vị trí không gian ảnh (\textit{Visual-PE}), giải mã Batched Beam Search kèm GNMT Length Penalty và cơ chế chặn lặp $n$-gram. Trên tập kiểm thử 231 ảnh độc lập (0\% rò rỉ dữ liệu), mô hình Đề xuất (tinh chỉnh tầng \texttt{layer4} của ResNet-50 kết hợp Beam-5) đạt \textbf{BLEU-4 = 40,75} (vượt \textbf{+5,33} điểm so với Baseline \textbf{35,42}), còn cấu hình Greedy chặn lặp 3-gram đạt \textbf{CIDEr-D = 0,9513} (Baseline \textbf{0,8995}); bộ độ đo tự cài đặt khớp tuyệt đối với \texttt{pycocoevalcap} ($\text{MaxDiff\_BLEU} \le 6,3\times 10^{-11}$). Nhóm đồng thời thực hiện nghiên cứu Ablation, phân tích lỗi tách từ \texttt{underthesea}, phân tích thiên lệch miền dữ liệu và xây dựng Web Demo Gradio tích hợp bộ phát hiện ảnh ngoài miền (\textit{Out-of-Domain Detector}). Mã nguồn công khai tại \url{https://github.com/honganh116/image-captioning}.
 \end{abstract}
 
-\section{Giới thiệu}
-Sinh chú thích ảnh tự động (\textit{Image Captioning}) là bài toán giao thoa giữa Thị giác máy tính và Xử lý ngôn ngữ tự nhiên nhằm sinh câu mô tả $\hat{Y} = (y_1, y_2, \dots, y_T)$ phản ánh chính xác thực thể, hành động và ngữ cảnh của ảnh đầu vào $I \in \mathbb{R}^{3 \times H \times W}$:
+% ==================== 2. INTRODUCTION ====================
+\section{Giới thiệu (Introduction)}
+Sinh chú thích ảnh tự động (\textit{Image Captioning}) là bài toán giao thoa then chốt giữa Thị giác máy tính và Xử lý ngôn ngữ tự nhiên nhằm sinh ra câu mô tả $\hat{Y} = (y_1, y_2, \dots, y_T)$ bằng ngôn ngữ tự nhiên phản ánh chuẩn xác thực thể, thuộc tính, hành động và ngữ cảnh của một ảnh RGB đầu vào $I \in \mathbb{R}^{3 \times H \times W}$. Về mặt xác suất, mô hình tối ưu hóa phân phối có điều kiện tự hồi quy:
 \begin{equation}
 \theta^* = \arg\max_{\theta} \sum_{(I, Y) \in \mathcal{D}} \sum_{t=1}^{T} \log P(y_t \mid y_{1:t-1}, I; \theta).
 \end{equation}
-Với tiếng Việt, bài toán gặp ba thách thức lớn: (i) ranh giới từ không trùng khoảng trắng (từ ghép đa âm tiết như \texttt{bóng\_chày}, \texttt{cầm\_vợt}), (ii) trật tự bổ ngữ và hệ thống hư từ phong phú, và (iii) tập dữ liệu chuẩn như UIT-ViIC \citep{lam2020uitviic} có quy mô nhỏ (2.692 ảnh huấn luyện) khiến bộ giải mã nhiều tham số dễ quá khớp (\textit{overfitting}) và thiên lệch từ vựng.
 
-Đóng góp chính của nhóm trong đồ án 6 tuần gồm:
+So với tiếng Anh, bài toán sinh chú thích ảnh tiếng Việt đối mặt với ba thách thức đặc thù: (i) ranh giới từ không trùng với khoảng trắng (từ ghép đa âm tiết như \texttt{bóng\_chày}, \texttt{vận\_động\_viên} dễ bị tách không nhất quán); (ii) hệ thống hư từ và trật tự bổ ngữ linh hoạt; và (iii) các tập dữ liệu chuẩn như UIT-ViIC \citep{lam2020uitviic} có kích thước khiêm tốn (2.692 ảnh huấn luyện), khiến các kiến trúc nhiều tham số dễ quá khớp (\textit{overfitting}) và bị thiên lệch bởi phân bố từ vựng thể thao.
+
+Những đóng góp chính của nhóm gồm:
 \begin{itemize}
-    \item \textbf{Chuẩn hóa và kiểm toán dữ liệu chặt chẽ:} Ghép ảnh MS-COCO với nhãn UIT-ViIC, làm sạch câu lỗi, xác thực tách biệt tuyệt đối theo ID ảnh (0\% rò rỉ) và phân tích sâu lỗi tách từ ghép của \texttt{underthesea}.
-    \item \textbf{Thiết kế và đối sánh công bằng hai mô hình:} Dùng chung \texttt{CNNEncoder} (giữ \texttt{BatchNorm2d} đóng băng) giữa Baseline Bahdanau LSTM và mô hình Đề xuất Pre-LN Transformer Decoder có Visual-PE và Batched Beam Search.
-    \item \textbf{Tự cài đặt bộ đánh giá chuẩn:} Cài đặt từ đầu Corpus BLEU-1..4 và CIDEr-D khớp chính xác với \texttt{pycocoevalcap}, đánh giá định lượng lẫn Ablation tinh chỉnh \texttt{layer4} và chiến lược giải mã.
-    \item \textbf{Web Demo tương tác và phát hiện ngoài miền:} Triển khai ứng dụng Gradio trực quan hóa Attention 7$\times$7 song song, tích hợp \texttt{load\_user\_image} và \textit{Out-of-Domain Detector} cảnh báo ảnh ngoài bối cảnh UIT-ViIC.
+    \item \textbf{Chuẩn hóa và kiểm toán dữ liệu:} Ghép ảnh MS-COCO với nhãn UIT-ViIC, lọc câu hỏng, kiểm tra 0\% rò rỉ theo ID ảnh và phân tích định lượng lỗi tách từ ghép của \texttt{underthesea}.
+    \item \textbf{Đối sánh công bằng CNN--LSTM và Pre-LN Transformer:} Dùng chung \texttt{CNNEncoder} (giữ \texttt{BatchNorm2d} đóng băng), nâng cấp Transformer với \textit{Visual-PE}, Pre-LayerNorm, Batched Beam Search và cơ chế chặn lặp 3-gram.
+    \item \textbf{Tự cài đặt bộ đánh giá chuẩn và Ablation:} Cài đặt từ đầu Corpus BLEU-1..4 và CIDEr-D khớp chính xác với \texttt{pycocoevalcap}, thực nghiệm tinh chỉnh \texttt{layer4} và đối sánh chiến lược giải mã.
+    \item \textbf{Web Demo Gradio và Out-of-Domain Detector:} Hỗ trợ chuẩn hóa ảnh tải lên (\texttt{load\_user\_image}), trực quan hóa Attention $7\times 7$ song song và tự động cảnh báo ảnh ngoài miền UIT-ViIC.
 \end{itemize}
 
-\section{Công trình liên quan}
-Kiến trúc \textit{Show, Attend and Tell} \citep{xu2015show} đặt nền móng cho dòng mô hình chú thích ảnh dùng cơ chế chú ý cộng tính \citep{bahdanau2015neural} kết hợp mạng hồi quy LSTM trên lưới đặc trưng CNN trích từ ResNet \citep{he2016deep}. Tuy nhiên, tính tuần tự của LSTM làm hạn chế khả năng song song hóa khi huấn luyện và dễ suy giảm thông tin với chuỗi dài. Kiến trúc Transformer \citep{vaswani2017attention} khắc phục bằng cơ chế tự chú ý có mặt nạ nhân quả và chú ý chéo đa đầu (\textit{Multi-Head Cross-Attention}), đồng thời biến thể Pre-LayerNorm \citep{xiong2020layer} giúp dòng gradient ổn định hơn không cần bước warmup phức tạp. Để đánh giá chất lượng mô tả, hai độ đo chuẩn Corpus BLEU \citep{papineni2002bleu} và CIDEr-D \citep{vedantam2015cider} được áp dụng rộng rãi. Tại Việt Nam, bộ dữ liệu UIT-ViIC \citep{lam2020uitviic} và KTVIC \citep{nguyen2021ktvic} là hai nguồn ngữ liệu tiêu biểu phục vụ nghiên cứu sinh chú thích ảnh tiếng Việt.
+% ==================== 3. RELATED WORK ====================
+\section{Công trình liên quan (Related Work)}
+\paragraph{Kiến trúc CNN--RNN có Chú ý:} \citet{xu2015show} đề xuất khung \textit{Show, Attend and Tell} kết hợp mạng tích chập sâu trích xuất lưới đặc trưng không gian cùng bộ giải mã LSTM và cơ chế chú ý cộng tính \citep{bahdanau2015neural} trên nền mạng ResNet \citep{he2016deep}. Nhờ bản đồ trọng số $\alpha_t$, mô hình giải thích được vùng ảnh đang được tập trung tại mỗi bước sinh từ. Tuy nhiên, cấu trúc truy hồi tuần tự qua trạng thái ẩn $(h_t, c_t)$ cản trở tính toán song song khi huấn luyện và dễ suy giảm thông tin với câu dài.
 
-\section{Dữ liệu và Tiền xử lý}
-\subsection{Bộ dữ liệu UIT-ViIC và Làm sạch}
-Nhóm sử dụng tập UIT-ViIC \citep{lam2020uitviic} xây dựng trên nền ảnh MS-COCO. Qua công cụ \texttt{datasets/prepare\_uitviic.py}, trong tổng số 3.850 ảnh gốc, có 1.150 ảnh được đối chiếu từ thư mục COCO \texttt{val2014} cục bộ và 2.700 ảnh còn lại được tải tự động qua trường \texttt{coco\_url} ($\approx 432\text{ MB}$), đặt tên thống nhất 12 chữ số (ví dụ \texttt{000000205086.jpg}).
+\paragraph{Transformer và Giải mã Chuỗi:} Kiến trúc Transformer \citep{vaswani2017attention} thay thế hoàn toàn phép truy hồi bằng tự chú ý có mặt nạ nhân quả (\textit{Causal Self-Attention}) và chú ý chéo đa đầu (\textit{Multi-Head Cross-Attention}), kết hợp mã hóa vị trí hàm $\sin/\cos$. \citet{xiong2020layer} chứng minh cấu trúc Pre-LayerNorm giúp giữ nguyên đường truyền gradient trực tiếp và huấn luyện ổn định hơn Post-LayerNorm truyền thống. Ở bước suy luận, chiến lược Beam Search kết hợp phạt độ dài kiểu GNMT \citep{wu2016google} giúp cải thiện tính mạch lạc toàn câu so với Greedy Search.
 
-Quá trình làm sạch loại bỏ khoảng trắng thừa và lọc bỏ các câu chú thích hỏng có ít hơn 3 từ. Riêng tập Train phát hiện đúng 3 câu bị gán nhãn dở (\textasciigrave, \texttt{]}, \texttt{Ng}) tương ứng 3 ảnh chỉ có 1 caption, nên tập Train giảm từ 2.695 xuống còn 2.692 ảnh (13.481 $\rightarrow$ 13.478 câu); tập Validation (924 ảnh) và Test (231 ảnh) giữ nguyên hoàn toàn. Kết quả kiểm tra bằng \texttt{datasets/verify\_data.py --strict} xác nhận 0 ảnh thiếu và giao giữa ba tập Train/Val/Test bằng 0 (0\% rò rỉ dữ liệu). Thống kê chi tiết trình bày trong Bảng~\ref{tab:dataset}.
+\paragraph{Chú thích Ảnh Tiếng Việt và Độ đo:} \citet{lam2020uitviic} xây dựng bộ UIT-ViIC trên miền ảnh thể thao MS-COCO với 5 câu tham chiếu tiếng Việt cho mỗi ảnh, mở đường cho các nghiên cứu tiếp theo như KTVIC trên miền đời sống \citep{nguyen2021ktvic}. Chất lượng câu sinh được đánh giá chuẩn thông qua độ trùng khớp $n$-gram Corpus BLEU \citep{papineni2002bleu} và độ tương đồng TF-IDF có trọng số đồng thuận CIDEr-D \citep{vedantam2015cider}.
+
+% ==================== 4. METHOD ====================
+\section{Phương pháp (Method)}
+Hình~\ref{fig:arch} minh họa tổng quan hai nhánh kiến trúc dùng chung bộ mã hóa thị giác ResNet-50 do nhóm cài đặt và đối chứng.
+
+\begin{figure*}[t]
+\centering
+\resizebox{0.93\textwidth}{!}{%
+\begin{tikzpicture}[
+    node distance=0.55cm and 0.8cm,
+    box/.style={draw, rounded corners=3pt, minimum height=0.85cm, align=center, font=\footnotesize, inner sep=5pt, fill=blue!4},
+    op/.style={draw, rounded corners=3pt, minimum height=0.8cm, align=center, font=\footnotesize, inner sep=5pt, fill=orange!6},
+    prop/.style={draw, rounded corners=3pt, minimum height=0.8cm, align=center, font=\footnotesize, inner sep=5pt, fill=green!6},
+    arr/.style={-{Stealth[scale=0.9]}, thick}
+]
+% Shared Encoder
+\node[box] (img) {Ảnh RGB\\$3\times 224\times 224$};
+\node[box, right=0.6cm of img] (resnet) {ResNet-50\\(bỏ Pool \& FC)\\\scriptsize Frozen BN2d};
+\node[box, right=0.6cm of resnet] (proj) {Chiếu tuyến tính\\$49\times 2048 \to 49\times 512$\\+ ReLU + Dropout};
+
+% Branch 1: Baseline
+\node[op, above right=0.55cm and 1.1cm of proj] (bahdanau) {Bahdanau Additive Attention\\$\alpha_t = \text{softmax}(v_a^\top \tanh(W_e V + W_h h_{t-1}))$};
+\node[op, right=0.7cm of bahdanau] (lstm) {LSTMCell Decoder\\$h_t, c_t = \text{LSTM}([E(y_{t-1}); c_t])$\\+ Greedy Search};
+
+% Branch 2: Proposed Transformer
+\node[prop, below right=0.55cm and 1.1cm of proj] (vispe) {+ Visual-PE\\$(49\times 512)$};
+\node[prop, right=0.6cm of vispe] (tfdec) {Pre-LN Transformer Decoder\\($L=4$, $H=8$, $d_{\text{ff}}=2048$)\\Causal Mask + Cross-Attn};
+\node[prop, right=0.6cm of tfdec] (beam) {Batched Beam Search\\GNMT ($\alpha=0.7$)\\+ No-Repeat 3-gram};
+
+% Outputs
+\node[box, right=1.0cm of lstm, yshift=-1.05cm] (out) {Câu tiếng Việt $\hat{Y}$\\+ Attention Map $7\times 7$\\+ OOD Detector};
+
+\draw[arr] (img) -- (resnet);
+\draw[arr] (resnet) -- (proj);
+\draw[arr] (proj.east) -- ++(0.35,0) |- (bahdanau.west);
+\draw[arr] (bahdanau) -- (lstm);
+\draw[arr] (proj.east) -- ++(0.35,0) |- (vispe.west);
+\draw[arr] (vispe) -- (tfdec);
+\draw[arr] (tfdec) -- (beam);
+\draw[arr] (lstm.east) -- ++(0.35,0) |- (out.west);
+\draw[arr] (beam.east) -- ++(0.35,0) |- (out.west);
+\end{tikzpicture}%
+}
+\caption{Kiến trúc hệ thống đối sánh Baseline (\textit{nhánh trên}: Bahdanau Attention + LSTM) và mô hình Đề xuất (\textit{nhánh dưới}: Pre-LN Transformer Decoder + Visual-PE + Batched Beam Search) trên cùng bộ mã hóa CNNEncoder.}
+\label{fig:arch}
+\end{figure*}
+
+\subsection{Bộ Mã hóa Thị giác Dùng chung (CNNEncoder)}
+Khối \texttt{CNNEncoder} (\texttt{models/encoder.py}) cắt bỏ hai tầng cuối (\texttt{avgpool} và \texttt{fc}) của ResNet-50 ImageNet để trích xuất $M = 49$ vector không gian 2.048 chiều ($7\times 7$), rồi chiếu về không gian $d_{\text{model}} = 512$:
+\begin{equation}
+V = \text{Dropout}\left(\text{ReLU}(W_v F + b_v)\right) \in \mathbb{R}^{49 \times 512},
+\end{equation}
+với dropout $0,3$. Khi bật \texttt{fine\_tune=True}, chỉ các tầng tích chập thuộc khối \texttt{layer4} được mở khóa cập nhật; toàn bộ tầng \texttt{BatchNorm2d} trong ResNet-50 luôn bị ép giữ ở chế độ \texttt{eval()} qua ghi đè phương thức \texttt{train()} để tránh trôi thống kê \texttt{running\_mean/running\_var} trên batch vừa và nhỏ.
+
+\subsection{Mô hình Cơ sở: Bahdanau Attention + LSTM}
+Cài đặt theo \citet{xu2015show} trong \texttt{models/baseline\_lstm.py}, trạng thái ẩn khởi tạo $(h_0, c_0) = \tanh(\text{Linear}(\frac{1}{49}\sum_{i=1}^{49} V_i))$ ($d_{\text{dec}} = 512$). Tại mỗi bước thời gian $t$, cơ chế chú ý cộng tính ($d_{\text{att}} = 256$) tính trọng số $\alpha_t \in \mathbb{R}^{49}$ trên 49 vùng ảnh:
+\begin{equation}
+\begin{aligned}
+e_{ti} &= v_a^\top \tanh(W_e V_i + W_h h_{t-1}), \\
+\alpha_t &= \text{softmax}(e_t).
+\end{aligned}
+\end{equation}
+Vector ngữ cảnh $c_t = \sum_{i=1}^{49} \alpha_{ti} V_i$ được ghép nối với vector nhúng từ $E(y_{t-1})$ đưa qua \texttt{LSTMCell} để dự đoán phân phối từ kế tiếp và lưu lại $\alpha_t$ phục vụ trực quan hóa.
+
+\subsection{Mô hình Đề xuất: Pre-LN Transformer Decoder}
+Mô hình Đề xuất (\texttt{models/transformer\_dec.py}) gồm $L = 4$ tầng giải mã, $H = 8$ đầu chú ý ($d_{\text{model}} = 512$, $d_{\text{ff}} = 2048$, dropout $0,1$):
+\begin{itemize}
+    \item \textbf{Visual Positional Embedding (\textit{Visual-PE}):} Cộng tham số vị trí học được $P_{\text{vis}} \in \mathbb{R}^{49 \times 512}$ ($\mathcal{N}(0, 0.02)$) vào ma trận $V$ nhằm bảo toàn tọa độ không gian 2D sau khi trải phẳng lưới $7\times 7$.
+    \item \textbf{Sinusoidal Positional Encoding:} Nhúng từ mục tiêu (\texttt{padding\_idx=0}) được nhân hệ số $\sqrt{d_{\text{model}}} \approx 22,63$ trước khi cộng mã hóa vị trí hàm $\sin/\cos$ để tránh tín hiệu vị trí lấn át ngữ nghĩa từ.
+    \item \textbf{Pre-LayerNorm \& Mặt nạ Boolean:} Bật \texttt{norm\_first=True} kèm \texttt{LayerNorm} cuối cùng để ổn định gradient. Khi huấn luyện \textit{Teacher Forcing}, đầu vào cắt \texttt{captions[:, :-1]} và nhãn đích cắt \texttt{captions[:, 1:]}; hai mặt nạ \texttt{tgt\_mask} (tam giác trên chặn nhìn tương lai) và \texttt{tgt\_key\_padding\_mask} đều dùng kiểu \texttt{bool} nhằm kích hoạt nhân tính toán song song SDPA.
+    \item \textbf{Trích xuất Multi-Head Cross-Attention:} Tách riêng tầng giải mã cuối (\texttt{last.norm2(x)} $\rightarrow$ \texttt{multihead\_attn}) để xuất trọng số trung bình 8 heads trên 49 vùng ảnh cho từng từ.
+\end{itemize}
+
+\subsection{Hàm Mất mát, Beam Search và OOD Detector}
+\paragraph{Hàm mất mát:} Cả hai mô hình tối ưu hàm Cross-Entropy bỏ qua vị trí đệm \texttt{<pad>} (hỗ trợ thêm Label Smoothing $\epsilon$ qua \texttt{--label-smoothing} trong \texttt{train\_transformer.py}):
+\begin{equation}
+\begin{aligned}
+&\mathcal{L} = -\frac{1}{|T_{\neq \text{pad}}|} \sum_{t: y_t \neq \text{pad}} \Big[(1-\epsilon)\log P_\theta(y_t) \\
+&\qquad + \frac{\epsilon}{|\mathcal{V}|}\sum_{v \in \mathcal{V}} \log P_\theta(v)\Big].
+\end{aligned}
+\end{equation}
+
+\paragraph{Giải mã Batched Beam Search:} Ở giai đoạn suy luận, ngoài Greedy ($k=1$), hàm \texttt{generate\_beam} gom $k$ giả thuyết thành tensor batch $(k, t)$ và mở rộng \texttt{memory.expand(k, -1, -1)} để chỉ chạy 1 lần forward mỗi bước. Điểm chuỗi dùng phạt độ dài GNMT \citep{wu2016google} với $\alpha = 0,7$:
+\begin{equation}
+\begin{aligned}
+\text{Score}(Y) &= \frac{\sum_{t=1}^{|Y|} \log P(y_t \mid y_{<t}, I)}{\text{LP}(|Y|)}, \\
+\text{LP}(|Y|) &= \left(\frac{5 + |Y|}{6}\right)^\alpha,
+\end{aligned}
+\end{equation}
+đồng thời hỗ trợ \texttt{no\_repeat\_ngram\_size=3} gán $-\infty$ cho mọi token có nguy cơ lặp lại 3-gram đã sinh.
+
+\paragraph{Web Demo và Out-of-Domain Detector:} Trong \texttt{demo.py}, bộ kiểm tra \texttt{ResNetOODDetector} (\texttt{utils/ood\_detector.py}) tái sử dụng ngay vector gộp 2.048 chiều từ \texttt{extract\_spatial\_features} (tốn $<5\text{ ms}$, không chạy lại backbone ResNet-50) kết hợp xác suất Top-5 ImageNet trên 29 nhãn thể thao, độ tương đồng cosine \texttt{top10\_sim} với UIT-ViIC và entropy Decoder để gắn cảnh báo ảnh ngoài miền.
+
+\subsection{Phân định Mã nguồn Tự cài đặt và Thư viện}
+Bảng~\ref{tab:self_vs_lib} nêu rõ ranh giới phần nhóm tự cài đặt từ đầu và phần dùng thư viện/mã tiền huấn luyện có sẵn.
+
+\begin{table}[t]
+\centering
+\resizebox{\columnwidth}{!}{%
+\begin{tabular}{p{2.9cm}p{4.7cm}}
+\toprule
+\textbf{Thành phần} & \textbf{Phạm vi sử dụng / Tự cài đặt} \\
+\midrule
+\textbf{Thư viện \& Trọng số có sẵn} & PyTorch (\texttt{nn.LSTMCell}, \texttt{nn.TransformerDecoderLayer}), trọng số ResNet-50 ImageNet (\texttt{torchvision}), tách từ \texttt{underthesea}, giao diện \texttt{gradio}, đối chiếu \texttt{pycocoevalcap}. \\
+\midrule
+\textbf{Nhóm tự cài đặt hoàn toàn} & Pipeline ghép/lọc dữ liệu, \texttt{Vocabulary}, \texttt{Dataset}, \texttt{CollateFn}, \texttt{load\_user\_image}, \texttt{CNNEncoder} (đóng băng \texttt{BatchNorm2d}), \texttt{BahdanauAttention}, \texttt{LSTMDecoder}, \texttt{PositionalEncoding}, \texttt{Visual-PE}, \texttt{TransformerDecoderModel}, trích xuất Cross-Attention, Batched Beam Search + GNMT + chặn lặp $n$-gram, \texttt{metrics/bleu.py}, \texttt{metrics/cider.py}, \texttt{evaluate.py}, \texttt{compare\_models.py}, \texttt{demo.py}, \texttt{ResNetOODDetector} và 7 bộ kiểm thử tự động. \\
+\bottomrule
+\end{tabular}%
+}
+\caption{Phân định rõ mã nguồn kế thừa thư viện và phần do nhóm tự cài đặt từ đầu.}
+\label{tab:self_vs_lib}
+\end{table}
+
+% ==================== 5. EXPERIMENTS ====================
+\section{Thực nghiệm (Experiments)}
+\subsection{Dữ liệu và Cách chia Train/Val/Test}
+Nhóm sử dụng tập UIT-ViIC \citep{lam2020uitviic} trên nền ảnh MS-COCO. Qua \texttt{datasets/prepare\_uitviic.py}, trong 3.850 ảnh gốc, có 1.150 ảnh ghép từ COCO \texttt{val2014} có sẵn và 2.700 ảnh tải tự động qua \texttt{coco\_url} ($\approx 432\text{ MB}$), đặt tên thống nhất 12 chữ số (ví dụ \texttt{000000205086.jpg}). Bước làm sạch loại bỏ 3 chú thích hỏng dưới 3 từ (\textasciigrave, \texttt{]}, \texttt{Ng}) ở tập Train làm tập Train giảm từ 2.695 xuống 2.692 ảnh (13.481 $\rightarrow$ 13.478 câu); tập Validation (924 ảnh) và Test (231 ảnh) giữ nguyên. Kiểm toán \texttt{verify\_data.py --strict} xác nhận 0 ảnh thiếu và giao giữa Train/Val/Test bằng 0 (0\% rò rỉ dữ liệu).
+
+Toàn bộ câu được chuyển chữ thường, tách từ bằng \texttt{underthesea} (\texttt{word\_tokenize}, nối từ ghép bằng \texttt{\_}), xây từ điển duy nhất từ Train với ngưỡng tần suất $\ge 3$ kèm 4 token điều khiển thu được \textbf{678 token} (Bảng~\ref{tab:dataset}). Ảnh huấn luyện được co giãn $224 \times 224$ chuẩn hóa ImageNet (tùy chọn \texttt{--augment} gồm \texttt{RandomResizedCrop}, lật ngang, \texttt{ColorJitter}); ảnh người dùng upload Web Demo qua \texttt{load\_user\_image} (\texttt{datasets/image\_utils.py}) để xoay đúng chiều EXIF, ghép nền trắng RGBA, chuyển RGB 8-bit và thu nhỏ cạnh $>1024\text{ px}$.
 
 \begin{table}[t]
 \centering
@@ -173,90 +297,66 @@ Test  & 231   & 1.155  & 5,00 (5--5)  & 11,25 (6--21) & 1,43\% \\
 \bottomrule
 \end{tabular}%
 }
-\caption{Thống kê bộ dữ liệu UIT-ViIC sau làm sạch (từ điển xây từ tập Train gồm 678 token, ngưỡng tần suất $\ge 3$).}
+\caption{Thống kê bộ dữ liệu UIT-ViIC sau làm sạch (từ điển 678 token, 0\% rò rỉ theo ID ảnh).}
 \label{tab:dataset}
 \end{table}
 
-\subsection{Tiền xử lý Văn bản và Hình ảnh}
-\paragraph{Tiền xử lý văn bản:} Câu được chuẩn hóa chữ thường và tách từ ghép bằng thư viện \texttt{underthesea} (\texttt{word\_tokenize}, nối từ ghép bằng ký tự \texttt{\_}). Từ điển xây dựng duy nhất trên tập Train với ngưỡng tần suất $\ge 3$, bổ sung 4 token điều khiển (\texttt{<pad>=0}, \texttt{<sos>=1}, \texttt{<eos>=2}, \texttt{<unk>=3}) cho kích thước cuối cùng là \textbf{678 từ}. Khi đóng gói batch qua \texttt{CollateFn}, các câu có độ dài khác nhau được đệm về độ dài lớn nhất trong batch bằng giá trị \texttt{<pad>=0}.
-
-\paragraph{Tiền xử lý ảnh:} Trong huấn luyện và đánh giá chuẩn, ảnh RGB được co giãn về $224 \times 224$ và chuẩn hóa theo mean/std ImageNet ($\mu = [0.485, 0.456, 0.406]$, $\sigma = [0.229, 0.224, 0.225]$). Ngoài ra, mã nguồn hỗ trợ cờ \texttt{--augment} trên tập Train gồm \texttt{RandomResizedCrop(224, scale=(0.8, 1.0))}, lật ngang ngẫu nhiên ($p=0.5$) và \texttt{ColorJitter(0.2)}. Đối với ảnh do người dùng tải lên Web Demo, hàm \texttt{load\_user\_image} (\texttt{datasets/image\_utils.py}) tự động xoay đúng chiều EXIF điện thoại, ghép nền trắng cho ảnh PNG/Palette có kênh alpha, chuẩn hóa ảnh xám/CMYK/16-bit/mảng \texttt{numpy} kiểu float về RGB 8-bit và thu nhỏ ảnh có cạnh $> 1024$ pixel trước khi suy luận.
-
-\section{Phương pháp}
-\subsection{Bộ Mã hóa Thị giác Dùng chung (CNN Encoder)}
-Cả hai mô hình dùng chung khối \texttt{CNNEncoder} (\texttt{models/encoder.py}) dựa trên ResNet-50 tiền huấn luyện ImageNet, loại bỏ hai tầng cuối (\texttt{avgpool} và \texttt{fc}) để giữ bản đồ không gian $7 \times 7 \times 2048$. Bản đồ này được trải phẳng thành $M = 49$ vùng cục bộ và chiếu tuyến tính về chiều nhúng $d = 512$:
-\begin{equation}
-V = \text{Dropout}\left(\text{ReLU}(W_v F + b_v)\right) \in \mathbb{R}^{49 \times 512},
-\end{equation}
-với tỷ lệ dropout $0.3$. Khi kích hoạt chế độ Ablation \texttt{fine\_tune=True}, chỉ các tầng tích chập thuộc khối \texttt{layer4} được mở khóa cập nhật gradient; toàn bộ tầng \texttt{BatchNorm2d} trong ResNet-50 vẫn được ép giữ ở trạng thái \texttt{eval()} (ghi đè phương thức \texttt{train()}) để tránh trôi thống kê \texttt{running\_mean/running\_var} trên batch vừa và nhỏ.
-
-\subsection{Mô hình Cơ sở: Bahdanau Attention + LSTM}
-Theo \citet{xu2015show}, tại trạng thái ban đầu, bộ giải mã \texttt{LSTMDecoder} (\texttt{models/baseline\_lstm.py}) khởi tạo $(h_0, c_0) = \tanh(\text{Linear}(\frac{1}{49}\sum_{i=1}^{49} V_i))$ với $d_{\text{dec}} = 512$. Tại mỗi bước thời gian $t$, cơ chế chú ý cộng tính Bahdanau ($d_{\text{att}} = 256$) tính phân phối trọng số $\alpha_t \in \mathbb{R}^{49}$ trên 49 vùng ảnh:
-\begin{equation}
-e_{ti} = v_a^\top \tanh(W_e V_i + W_h h_{t-1}), \quad \alpha_t = \text{softmax}(e_t).
-\end{equation}
-Vector ngữ cảnh $c_t = \sum_{i=1}^{49} \alpha_{ti} V_i$ được ghép nối với nhúng từ $E(y_{t-1})$ làm đầu vào cho \texttt{LSTMCell} nhằm dự đoán phân phối từ tiếp theo và xuất trực tiếp vector $\alpha_t$ phục vụ vẽ bản đồ chú ý.
-
-\subsection{Mô hình Đề xuất: Pre-LN Transformer Decoder}
-Nhằm khắc phục nút thắt tuần tự của LSTM và tận dụng liên kết chú ý đa góc nhìn trên không gian ảnh, mô hình Đề xuất (\texttt{models/transformer\_dec.py}) xây dựng bộ giải mã Transformer gồm $L = 4$ tầng, $H = 8$ đầu chú ý ($d_{\text{model}} = 512$, $d_{\text{ff}} = 2048$, dropout $0.1$):
+\subsection{Thiết lập Huấn luyện}
+Mỗi mô hình huấn luyện 20 epoch trên GPU CUDA (Google Colab), batch size 32, ở cả hai chế độ đóng băng ResNet-50 (\textit{Frozen}) và mở tinh chỉnh \texttt{layer4} (\textit{Fine-tune}):
 \begin{itemize}
-    \item \textbf{Visual Positional Embedding (\textit{Visual-PE}):} Vì việc trải phẳng lưới $7\times 7$ làm mất tọa độ hai chiều của 49 vùng ảnh, mô hình cộng trực tiếp tham số vị trí học được $P_{\text{vis}} \in \mathbb{R}^{49 \times 512}$ (khởi tạo $\mathcal{N}(0, 0.02)$) vào ma trận đặc trưng $V$ trước khi đưa vào Cross-Attention.
-    \item \textbf{Sinusoidal Positional Encoding:} Nhúng từ mục tiêu với \texttt{padding\_idx=0} được nhân hệ số $\sqrt{d_{\text{model}}}$ ($\approx 22.63$) để cân bằng biên độ trước khi cộng mã hóa vị trí hàm $\sin/\cos$.
-    \item \textbf{Cấu trúc Pre-LayerNorm \& Mặt nạ Boolean:} Mỗi tầng dùng \texttt{norm\_first=True} kèm \texttt{LayerNorm} cuối cùng nhằm ổn định dòng gradient. Quá trình \textit{Teacher Forcing} cắt đầu vào \texttt{tgt\_input = captions[:, :-1]} và nhãn \texttt{targets = captions[:, 1:]}, sử dụng mặt nạ nhân quả tam giác trên \texttt{tgt\_mask} kiểu \texttt{bool} kết hợp \texttt{tgt\_key\_padding\_mask} kiểu \texttt{bool} để kích hoạt nhân tính toán song song SDPA trong PyTorch.
-    \item \textbf{Trích xuất Multi-Head Cross-Attention:} Tách riêng tầng giải mã cuối để lấy trung bình trọng số Cross-Attention trên 49 vùng ảnh ứng với từng token sinh ra.
+    \item \textbf{Baseline:} Adam, \texttt{lr\_decoder=4e-4}, \texttt{lr\_encoder=1e-4}, \texttt{grad\_clip=5.0}; tổng thời gian train 26,7 phút (Frozen) và 30,6 phút (Fine-tune).
+    \item \textbf{Proposed Transformer:} AdamW (\texttt{weight\_decay=1e-4}, \texttt{grad\_clip=1.0}), luôn cập nhật \texttt{encoder.linear} kể cả khi ResNet đóng băng, \texttt{lr\_decoder=2e-4}, \texttt{lr\_encoder=5e-5}, lịch học \texttt{CosineAnnealingLR} về $10^{-6}$; thời gian 33,9 phút (Frozen) và 34,9 phút (Fine-tune).
 \end{itemize}
-
-\subsection{Giải mã Beam Search và Chống Lặp Cụm Từ}
-Trong giai đoạn suy luận, ngoài Greedy Search ($k=1$), mô hình Đề xuất cài đặt \textbf{Batched Beam Search} ($k \in \{3, 5\}$) gom toàn bộ $k$ giả thuyết thành tensor batch $(k, t)$ để chỉ cần một lần gọi forward ở mỗi bước. Điểm giả thuyết áp dụng phạt độ dài kiểu GNMT \citep{wu2016google} với $\alpha = 0.7$:
-\begin{equation}
-\text{Score}(Y) = \frac{\sum_{t=1}^{|Y|} \log P(y_t \mid y_{<t}, I)}{\text{LP}(|Y|)}, \quad \text{LP}(|Y|) = \left(\frac{5 + |Y|}{6}\right)^\alpha.
-\end{equation}
-Để triệt tiêu hiện tượng lặp từ cục bộ khi giải mã, bộ giải mã hỗ trợ thêm \texttt{no\_repeat\_ngram\_size} (mặc định $n=3$ khi chạy đánh giá tinh chỉnh và Web Demo), gán xác suất $-\infty$ cho mọi token có nguy cơ tái lập lại 3-gram đã xuất hiện. Ngoài ra, nhánh huấn luyện còn hỗ trợ các cờ chống quá khớp cho thực nghiệm mở rộng trên GPU gồm \texttt{label\_smoothing=0.1}, \texttt{--augment} và tùy chọn giảm quy mô 2 tầng (\texttt{ffn=1024}, giảm 56,5\% tham số xuống còn 8,08 triệu).
-
-\subsection{Web Demo Gradio và Out-of-Domain Detector}
-Hệ thống Web Demo (\texttt{demo.py}) cho phép chạy song song Baseline và Transformer (chuyển đổi linh hoạt giữa bản Frozen và Fine-tune), chỉnh tham số Beam Search và quan sát bản đồ chú ý 7$\times$7 theo thời gian thực. Do UIT-ViIC tập trung chủ yếu vào bối cảnh thể thao ngoài trời, nhóm phát triển thêm bộ kiểm tra ngoài miền nhẹ \texttt{ResNetOODDetector} (\texttt{utils/ood\_detector.py}) không tốn thêm lượt forward ResNet-50:
-\begin{enumerate}
-    \item Tái sử dụng vector đặc trưng 2.048 chiều gộp trung bình từ \texttt{extract\_spatial\_features}, nhân với tầng phân loại ImageNet-1K (\texttt{resnet50.fc}) sẵn có để xác định 29 nhãn thể thao thuộc miền UIT-ViIC.
-    \item Đo độ tương đồng cosine trung bình với 10 ảnh láng giềng gần nhất trong ngân hàng đặc trưng UIT-ViIC (\texttt{top10\_sim}).
-    \item Kết hợp đo độ tin cậy token và entropy của Decoder để gắn cảnh báo \textit{Out-of-Domain} kèm nhãn nhận diện đối tượng thực tế từ ImageNet khi người dùng tải lên ảnh đời thường ngoài miền (chân dung, thú cưng không có bối cảnh thể thao).
-\end{enumerate}
-
-\section{Thiết lập Thực nghiệm và Kết quả}
-\subsection{Cấu hình Huấn luyện và Độ đo Đánh giá}
-Cả hai mô hình được huấn luyện 20 epoch trên GPU CUDA với kích thước batch 32 và đối sánh hai chế độ: đóng băng ResNet-50 (\textit{Frozen}) và mở tinh chỉnh \texttt{layer4} (\textit{Fine-tune}). Baseline dùng bộ tối ưu Adam (\texttt{lr\_decoder=4e-4}, \texttt{lr\_encoder=1e-4}, \texttt{grad\_clip=5.0}); Proposed Transformer dùng AdamW (\texttt{lr\_decoder=2e-4}, \texttt{lr\_encoder=5e-5}, \texttt{weight\_decay=1e-4}, \texttt{grad\_clip=1.0}) kết hợp lịch học \texttt{CosineAnnealingLR} giảm dần về $10^{-6}$ (riêng \texttt{train\_transformer.py} luôn đưa cả \texttt{encoder.linear} vào danh sách cập nhật khi ResNet đóng băng).
-
-Nhóm tự cài đặt từ đầu hai bộ độ đo định lượng chuẩn trong \texttt{metrics/}: Corpus \textbf{BLEU-1..4} \citep{papineni2002bleu} (cắt ngưỡng $n$-gram cấp corpus kèm Brevity Penalty theo độ dài tham chiếu gần nhất) và \textbf{CIDEr-D} \citep{vedantam2015cider} (cosine similarity vector TF-IDF có cắt ngưỡng và phạt độ dài Gaussian $\sigma=6.0$), tách token đối xứng bằng \texttt{underthesea}. Kiểm chứng chéo trên cả 231 ảnh Test khẳng định độ lệch tối đa so với \texttt{pycocoevalcap} đạt $\text{MaxDiff\_BLEU} \le 6.3\times 10^{-11}$ và $\text{Diff\_CIDEr} \le 1.2\times 10^{-16}$.
-
-\subsection{Diễn biến Huấn luyện và Lưu ý Quá khớp}
-Bảng~\ref{tab:train_stats} và Hình~\ref{fig:loss_curves} tổng hợp thông số 4 lượt huấn luyện chính thức trên GPU CUDA. Cả bốn mô hình đều hội tụ rất nhanh và đạt Val Loss thấp nhất ngay từ epoch 2 đến epoch 4, sau đó Train Loss tiếp tục giảm sâu về $0.2786\text{--}0.4448$ trong khi Val Loss tăng dần lên $1.50\text{--}1.67$ ở epoch 20 — phản ánh rõ hiện tượng overfitting do tập huấn luyện chỉ có 2.692 ảnh. Vì vậy cơ chế lưu checkpoint tốt nhất theo Val Loss (kèm tùy chọn \texttt{--early-stopping 5}) đóng vai trò then chốt giúp giữ lại bộ trọng số tổng quát tốt nhất.
+Đánh giá định lượng trên 231 ảnh Test và đo độ trễ (ms/ảnh) chạy trên CPU. Bảng~\ref{tab:train_stats} và Hình~\ref{fig:loss_curves} cho thấy mô hình đạt Best Val Loss sớm tại epoch 2--4 rồi bắt đầu overfit nhẹ trên tập Train nhỏ (Train Loss giảm về $0,279\text{--}0,445$), khẳng định vai trò thiết yếu của lưu checkpoint tốt nhất theo Val Loss.
 
 \begin{table}[t]
 \centering
 \resizebox{\columnwidth}{!}{%
-\begin{tabular}{lcccc}
+\begin{tabular}{lccccc}
 \toprule
-\textbf{Cấu hình} & \textbf{Trainable} & \textbf{Train Loss} & \textbf{Best Val} & \textbf{Ep.} \\
+\textbf{Cấu hình} & \textbf{Trainable} & \textbf{Train Loss} & \textbf{Best Val} & \textbf{Ep.} & \textbf{Thời gian} \\
 \midrule
-Baseline Frozen     & 5,68M  & 2,010 $\rightarrow$ 0,445 & \textbf{1,2472} & 4 \\
-Baseline Fine-tune  & 20,62M & 2,014 $\rightarrow$ 0,403 & 1,2723 & 4 \\
-Transformer Frozen  & 18,59M & 1,708 $\rightarrow$ 0,313 & 1,3036 & 3 \\
-Transformer Finetune& 33,53M & 1,704 $\rightarrow$ 0,279 & \textbf{1,2851} & 2 \\
+Baseline Frozen     & 5,68M  & 2,010 $\rightarrow$ 0,445 & \textbf{1,2472} & 4 & 26,7 phút \\
+Baseline Fine-tune  & 20,62M & 2,014 $\rightarrow$ 0,403 & 1,2723 & 4 & 30,6 phút \\
+Transformer Frozen  & 18,59M & 1,708 $\rightarrow$ 0,313 & 1,3036 & 3 & 33,9 phút \\
+Transformer Finetune& 33,53M & 1,704 $\rightarrow$ 0,279 & \textbf{1,2851} & 2 & 34,9 phút \\
 \bottomrule
 \end{tabular}%
 }
-\caption{Thống kê 4 lượt huấn luyện 20 epoch trên GPU CUDA (tổng tham số Baseline là 29,19M; Transformer là 42,09M).}
+\caption{Diễn biến huấn luyện 20 epoch trên GPU CUDA (tổng tham số Baseline: 29,19M; Transformer: 42,09M).}
 \label{tab:train_stats}
 \end{table}
 
-\begin{figure}[t]
+\begin{figure*}[t]
 \centering
-\safeincludegraphics[width=0.98\linewidth]{figures/transformer_finetune_loss_curve.png}
-\caption{Đường cong Train/Val Loss của Transformer Fine-tune \texttt{layer4} qua 20 epoch (đạt Val Loss tốt nhất 1,2851 tại epoch 2).}
+\begin{minipage}[t]{0.45\textwidth}
+\centering
+\safeincludegraphics[width=\linewidth]{figures/baseline_loss_curve.png}
+\end{minipage}\hfill
+\begin{minipage}[t]{0.45\textwidth}
+\centering
+\safeincludegraphics[width=\linewidth]{figures/transformer_finetune_loss_curve.png}
+\end{minipage}
+\caption{Đường cong Train/Val Loss qua 20 epoch của Baseline Frozen (\textit{trái}, Best Val 1,2472 tại epoch 4) và Proposed Transformer Fine-tune \texttt{layer4} (\textit{phải}, Best Val 1,2851 tại epoch 2).}
 \label{fig:loss_curves}
-\end{figure}
+\end{figure*}
 
-\subsection{Kết quả Định lượng trên 231 Ảnh Test}
-Bảng~\ref{tab:main_results} trình bày đầy đủ kết quả trên toàn bộ 231 ảnh tập Test độc lập.
+\subsection{Chỉ số Đánh giá}
+Hai độ đo chuẩn được tự cài đặt trong \texttt{metrics/bleu.py} và \texttt{metrics/cider.py}, tách token đối xứng qua \texttt{underthesea}:
+\begin{equation}
+\text{BLEU-}N = \text{BP} \cdot \exp\left(\frac{1}{N} \sum_{n=1}^{N} \log p_n\right),
+\end{equation}
+với $p_n$ là độ chính xác $n$-gram cắt ngưỡng cộng dồn toàn corpus và $\text{BP}$ là Brevity Penalty. Độ đo \textbf{CIDEr-D} biểu diễn câu bằng vector TF-IDF $g^n(\cdot)$ (tần suất tài liệu cấp ảnh $\text{IDF}(g) = \ln(N/\text{df}(g))$) kèm phạt độ dài Gaussian ($\sigma = 6,0$):
+\begin{equation}
+\begin{aligned}
+&\text{CIDEr-D}_n(c_i, S_i) = \frac{10}{|S_i|} \sum_{s_{ij} \in S_i} e^{-\frac{(|c_i|-|s_{ij}|)^2}{2\sigma^2}} \\
+&\qquad \times \frac{\min(g^n(c_i), g^n(s_{ij})) \cdot g^n(s_{ij})}{\|g^n(c_i)\| \, \|g^n(s_{ij})\|}.
+\end{aligned}
+\end{equation}
+Kiểm chứng chéo với \texttt{pycocoevalcap} trên cả 231 ảnh Test đạt độ lệch $\text{MaxDiff\_BLEU} \le 6,3\times 10^{-11}$ và $\text{Diff\_CIDEr} \le 1,2\times 10^{-16}$.
+
+\subsection{Kết quả So sánh với Baseline}
+Bảng~\ref{tab:main_results} và Hình~\ref{fig:eval_chart} trình bày kết quả trên 231 ảnh Test. Bản \textbf{Proposed Transformer Fine-tune \texttt{layer4} (Beam-5, \texttt{no-rep=3})} đạt đỉnh \textbf{BLEU-4 = 40,75} (vượt \textbf{+5,33} điểm so với Baseline Frozen 35,42), còn \textbf{Greedy (\texttt{no-rep=3})} đạt đỉnh \textbf{CIDEr-D = 0,9513} (so với Baseline 0,8995).
 
 \begin{table*}[t]
 \centering
@@ -278,55 +378,99 @@ Proposed Transformer Fine-tune \texttt{layer4} — Beam-5 (\texttt{no-rep=3}) & 
 \bottomrule
 \end{tabular}%
 }
-\caption{Bảng so sánh định lượng toàn diện trên 231 ảnh Test UIT-ViIC (tách từ \texttt{underthesea}, sai số $\text{MaxDiff\_BLEU} \le 6,3\times 10^{-11}$ và $\text{Diff\_CIDEr} \le 1,2\times 10^{-16}$ so với \texttt{pycocoevalcap}).}
+\caption{Bảng so sánh định lượng trên 231 ảnh Test UIT-ViIC (khớp \texttt{pycocoevalcap} tới $10^{-11}$).}
 \label{tab:main_results}
 \end{table*}
 
-Từ Bảng~\ref{tab:main_results}, nhóm rút ra ba kết luận thực nghiệm cốt lõi:
-\begin{enumerate}
-    \item \textbf{Hiệu quả của kiến trúc Transformer:} Khi cùng đóng băng ResNet-50, ngay ở chiến lược Greedy, Transformer đã vượt Baseline \textbf{+1,83} BLEU-4 (37,25 so với 35,42). Khi kết hợp Beam-5, khoảng cách nới rộng lên \textbf{+3,41} BLEU-4 (38,83) và Beam-3 đạt CIDEr-D 0,9149.
-    \item \textbf{Tác động trái chiều của Fine-tune \texttt{layer4}:} Trên Baseline LSTM, mở khóa \texttt{layer4} với tốc độ học $10^{-4}$ làm BLEU-4 giảm từ 35,42 xuống 33,77 do bản đồ chú ý đơn luồng dễ bị dạt ra rìa sân; trái lại trên Proposed Transformer, nhờ 8 đầu Cross-Attention kết hợp \texttt{Visual-PE} và tốc độ học tinh chỉnh nhỏ hơn ($5\times 10^{-5}$), Fine-tune giúp đẩy BLEU-4 (Beam-5) lên đỉnh \textbf{40,75} (\textbf{+5,33} điểm so với Baseline) và CIDEr-D (Greedy) lên \textbf{0,9513}.
-    \item \textbf{Đánh đổi khi giải mã (Greedy vs. Beam Search):} Beam Search ($k=3, 5$) cải thiện mạnh độ mạch lạc cụm dài (BLEU-4 tăng từ 36,99 lên 40,75 ở bản Fine-tune) nhưng tiêu tốn độ trễ suy luận trên CPU cao hơn khoảng 1,7--2,3 lần (106,5--147,0 ms so với 63,2 ms/ảnh của Greedy).
-\end{enumerate}
-
-\section{Phân tích Định tính, Lỗi và Demo}
-\subsection{Đối sánh Bản đồ Chú ý}
-Qua trực quan hóa bằng \texttt{compare\_models.py} (\texttt{outputs/compare\_models\_v2/}), trên các ảnh thể thao điển hình (ví dụ \texttt{000000319731.jpg} — ảnh kép nữ VĐV tennis; \texttt{000000256884.jpg} — VĐV nữ áo đỏ; \texttt{000000304473.jpg} — cầu thủ ném bóng chày), cả Bahdanau Attention và Transformer Cross-Attention đều định vị chuẩn xác quả bóng, cây vợt và vận động viên. Tuy nhiên ở ảnh \texttt{000000319731.jpg}, Baseline sinh ``\textit{một nữ vận động viên tennis đang chuẩn bị đánh bóng .}'' trong khi Transformer Beam-3 mô tả tự nhiên và sát ngữ cảnh hơn: ``\textit{vận động viên tennis nữ đang cầm vợt thi đấu trên sân .}'' (khớp gần như nguyên văn tham chiếu chuẩn). Ngược lại, ở ảnh khó hậu cảnh bảng lưới (\texttt{000000520457.jpg}), cả hai mô hình đều bị lưới chắn bóng đánh lừa sang ngữ cảnh ``\textit{chơi tennis}''.
-
 \begin{figure}[t]
 \centering
-\safeincludegraphics[width=0.98\linewidth]{figures/card_04_000000319731.png}
-\caption{Thẻ đối sánh trực quan Baseline LSTM, Transformer Greedy và Transformer Beam-3 trên ảnh \texttt{000000319731.jpg}.}
-\label{fig:compare_card}
+\safeincludegraphics[width=0.84\linewidth]{figures/eval_comparison_chart.png}
+\caption{Biểu đồ so sánh BLEU-1..4 và CIDEr-D giữa Baseline (Frozen/Fine-tune) và Transformer Frozen.}
+\label{fig:eval_chart}
 \end{figure}
 
-\subsection{Phân tích Lỗi Dữ liệu và Tách từ Tiếng Việt}
-Bằng công cụ \texttt{datasets/error\_analysis.py} trên 1.155 câu tập Test (231 ảnh), nhóm thống kê được ba nguồn lỗi mang tính hệ thống từ dữ liệu:
+% ==================== 6. ANALYSIS ====================
+\section{Phân tích (Analysis)}
+\subsection{Nghiên cứu Ablation}
+\paragraph{1. Đóng băng vs. Tinh chỉnh \texttt{layer4}:} Khi mở khóa \texttt{layer4} trên Baseline LSTM (\texttt{lr\_encoder=1e-4}), BLEU-4 giảm $-1,65$ điểm ($35,42 \rightarrow 33,77$) dù CIDEr-D nhích nhẹ ($0,8995 \rightarrow 0,9055$). Theo trực quan Attention trên \texttt{000000256884.jpg}, Baseline Fine-tune dễ dạt trọng số chú ý xuống mép sân cỏ. Trái lại, trên Transformer (8 heads Cross-Attention + \textit{Visual-PE} + \texttt{lr\_encoder=5e-5}), tinh chỉnh \texttt{layer4} giúp BLEU-4 (Beam-5) tăng \textbf{+1,92} ($38,83 \rightarrow 40,75$) và CIDEr-D (Greedy) tăng \textbf{+0,0478} ($0,9035 \rightarrow 0,9513$).
+
+\paragraph{2. Chiến lược Giải mã \& Độ trễ:} Beam Search ($k=3, 5$) tăng BLEU-4 mạnh ($36,99 \rightarrow 40,75$ ở bản Fine-tune) nhờ chọn chuỗi ngữ pháp mượt mà và tránh hiệu ứng sụp đổ khi sai một từ đầu câu. Đổi lại, độ trễ trên CPU tăng từ $63,2\text{ ms/ảnh}$ (Greedy) lên $106,5\text{ ms/ảnh}$ (Beam-3) và $147,0\text{ ms/ảnh}$ (Beam-5). Ngược lại, Greedy (\texttt{no-rep=3}) đạt CIDEr-D cao hơn Beam ($0,9513$ vs $0,9284$) do giữ được nhiều từ khóa đặc trưng ít gặp có IDF cao.
+
+\paragraph{3. Thiết kế Giảm Quy mô \& Chống Quá khớp:} Để khắc phục mức overfitting trên tập nhỏ, nhánh huấn luyện bổ sung chế độ Regularized (\texttt{--num-layers 2 --dim-feedforward 1024 --dropout 0.3 --weight-decay 0.01 --label-smoothing 0.1 --augment}), giảm 56,5\% tham số trainable từ 18,59M xuống 8,08M và đã xác minh hội tụ tốt qua thử nghiệm 3 epoch ($5,918 \rightarrow 4,523$ Train Loss; $5,414 \rightarrow 4,966$ Val Loss).
+
+\subsection{Trực quan hóa Attention Maps, Ví dụ Tốt và Xấu}
+Hình~\ref{fig:good_bad_cards} và Hình~\ref{fig:attn_compare} trình bày đối sánh từ \texttt{compare\_models.py}. Ở ví dụ tốt (\texttt{000000319731.jpg} — ảnh kép nữ VĐV tennis), Transformer Beam-3 sinh sát tham chiếu ``\textit{vận động viên tennis nữ đang cầm vợt thi đấu trên sân .}''; trên bản đồ nhiệt $7\times 7$, cả Bahdanau Attention và Multi-Head Cross-Attention đều định vị chuẩn thân VĐV, đầu, rồi dịch lên cây vợt và quả bóng. Ở ví dụ xấu (\texttt{000000123697.jpg} — poster ghép đa ô), do chứa 8 từ \texttt{<unk>}, cả hai mô hình đoán sai thành ``\textit{con mèo / con chó trong phòng}''. Ngoài ra, ở ảnh \texttt{000000490268.jpg} (tranh bóng chày không có gậy), mô hình sinh ảo giác ``\textit{cầm gậy bóng chày}''; còn ở \texttt{000000304473.jpg} (nữ ném bóng chày), mô hình nhầm giới tính thành ``\textit{người đàn ông}'' và kéo sang tennis ở bản Transformer.
+
+\begin{figure*}[t]
+\centering
+\begin{minipage}[t]{0.45\textwidth}
+\centering
+\safeincludegraphics[width=\linewidth]{figures/card_04_000000319731.png}
+\end{minipage}\hfill
+\begin{minipage}[t]{0.45\textwidth}
+\centering
+\safeincludegraphics[width=\linewidth]{figures/card_03_000000123697.png}
+\end{minipage}
+\caption{Đối sánh ví dụ tốt (\textit{trái}: \texttt{000000319731.jpg}, Beam-3 khớp sát tham chiếu) và ví dụ xấu ngoài miền chứa nhiều \texttt{<unk>} (\textit{phải}: \texttt{000000123697.jpg}).}
+\label{fig:good_bad_cards}
+\end{figure*}
+
+\begin{figure*}[t]
+\centering
+\begin{minipage}[t]{0.45\textwidth}
+\centering
+\safeincludegraphics[width=\linewidth]{figures/attn_04_000000319731.png}
+\end{minipage}\hfill
+\begin{minipage}[t]{0.45\textwidth}
+\centering
+\safeincludegraphics[width=\linewidth]{figures/tf_attn_04_000000319731.png}
+\end{minipage}
+\caption{Trực quan hóa bản đồ chú ý $7\times 7$ trên \texttt{000000319731.jpg}: Baseline Bahdanau Attention (\textit{trái}) và Transformer Multi-Head Cross-Attention (\textit{phải}).}
+\label{fig:attn_compare}
+\end{figure*}
+
+\subsection{Phân tích Lỗi Dữ liệu, Tách từ và Ảnh ngoài miền}
+Kết quả từ \texttt{datasets/error\_analysis.py} trên 1.155 câu Test (Bảng~\ref{tab:error_stats}) chỉ ra: (1) \textbf{163/1.155 câu (14,11\%)} trên 84 ảnh chứa \texttt{<unk>}, nổi bật là từ ``\textit{giống}'' (26) và ``\textit{kép}'' (25) do \textbf{50/231 ảnh Test (21,6\%)} là ảnh ghép đôi/poster; (2) \texttt{underthesea} tách từ ghép thiếu nhất quán (cùng cụm \texttt{bóng\_chày} nối 116 lần nhưng tách 171 lần), khiến 10 từ ghép rơi vào \texttt{<unk>} dù âm tiết lẻ có trong từ điển.
+
+\begin{table}[t]
+\centering
+\resizebox{\columnwidth}{!}{%
+\begin{tabular}{lccc}
+\toprule
+\textbf{Cụm từ ghép} & \textbf{Số lần nối (\texttt{a\_b})} & \textbf{Số lần tách (\texttt{a b})} & \textbf{Có trong Vocab?} \\
+\midrule
+\texttt{bóng\_chày}  & 116 & 171 & Có \\
+\texttt{đánh\_bóng}  & 9   & 184 & Có \\
+\texttt{cầm\_vợt}    & 22  & 116 & Có \\
+\texttt{bóng\_tennis}& 2   & 107 & Có \\
+\texttt{giơ\_vợt}    & 1   & 4   & Không (\texttt{<unk>}) \\
+\bottomrule
+\end{tabular}%
+}
+\caption{Thống kê tách từ ghép không nhất quán của \texttt{underthesea} trên 1.155 câu Test.}
+\label{tab:error_stats}
+\end{table}
+
+Trên tập Train, từ ``\textit{tennis}'' chiếm 6.650/13.478 câu ($\approx 49\%$) và ``\textit{bóng chày}'' chiếm 3.262 câu ($\approx 24\%$), trong khi ``\textit{chó}'' chỉ có 166 lần. Vì vậy khi đưa ảnh đời thường (chân dung selfie, thú cưng) lên Web Demo, Decoder vẫn tự tin $70,2\%\text{--}74,2\%$ đoán câu tennis. Bộ \texttt{ResNetOODDetector} đạt tỉ lệ khớp nhãn thể thao ImageNet \textbf{96,5\% (223/231)} trên tập Test (trung vị \texttt{top10\_sim = 0,726}), đồng thời bắt đúng các ảnh ngoài miền với \texttt{top10\_sim = 0,335} (ảnh chú chó, nhận diện \texttt{German shepherd} 23,9\%) và 0,348 (ảnh selfie).
+
+% ==================== 7. CONCLUSION ====================
+\section{Kết luận (Conclusion)}
+Nhóm đã hoàn chỉnh quy trình sinh chú thích ảnh tiếng Việt từ làm sạch kiểm toán dữ liệu UIT-ViIC, cài đặt đối chứng Baseline Bahdanau LSTM và Proposed Pre-LN Transformer Decoder + Visual-PE, tự cài đặt BLEU-1..4/CIDEr-D khớp chuẩn \texttt{pycocoevalcap}, tới Web Demo Gradio có chuẩn hóa ảnh tải lên và cảnh báo ngoài miền. Trên 231 ảnh Test, Proposed Transformer Fine-tune \texttt{layer4} + Beam-5 đạt đỉnh \textbf{BLEU-4 = 40,75} (+5,33 so với Baseline), còn Greedy đạt \textbf{CIDEr-D = 0,9513}. Hướng phát triển tiếp theo gồm: (1) huấn luyện đủ 20 epoch trên GPU cấu hình 2 tầng Regularized (8,08M tham số); (2) mở rộng ngữ liệu bằng cách kết hợp KTVIC \citep{nguyen2021ktvic} nâng từ điển lên $\ge 3.000$ từ; và (3) thay thế đặc trưng ImageNet bằng CLIP hoặc VLM tiếng Việt tiền huấn luyện.
+
+% ==================== KHÔNG TÍNH VÀO GIỚI HẠN 8 TRANG ====================
+\section*{Limitations}
 \begin{itemize}
-    \item \textbf{Từ ngoài từ điển (\texttt{<unk>}):} Có \textbf{163/1.155 câu} (14,11\%) trên 84 ảnh chứa từ \texttt{<unk>}; phổ biến nhất là ``\textit{giống}'' (26 lần) và ``\textit{kép}'' (25 lần). Đặc biệt tập Test có \textbf{50/231 ảnh (21,6\%)} là ảnh ghép đôi/poster phức tạp (ví dụ \texttt{000000123697.jpg} có tới 8 từ \texttt{<unk>}), khiến mô hình hầu như không thể học khái niệm ảnh ghép.
-    \item \textbf{Tách từ không nhất quán của \texttt{underthesea}:} Cùng một cụm danh/động từ xuất hiện với tần suất gộp--tách trái ngược, ví dụ \texttt{bóng\_chày} bị nối 116 lần nhưng tách rời 171 lần, \texttt{đánh\_bóng} (9 nối / 184 tách), \texttt{cầm\_vợt} (22 nối / 116 tách); ngoài ra có 10 từ ghép rơi vào \texttt{<unk>} dù từng âm tiết đều nằm trong từ điển (như \texttt{giơ\_vợt}, \texttt{sân\_bóng}, \texttt{áo\_xám}).
-    \item \textbf{Lỗi chính tả nhãn gốc:} Một số nhãn gốc bị sai dấu/chữ (\texttt{san} thay cho \texttt{sân}, \texttt{dang} thay cho \texttt{đang}), được giữ nguyên theo bộ chuẩn để bảo toàn tính tái lập.
+    \item \textbf{Giới hạn dữ liệu:} Từ điển 678 từ rút ra từ 2.692 ảnh chủ yếu về thể thao ngoài trời khiến tỉ lệ câu Test chứa \texttt{<unk>} lên tới 14,11\% và xuất hiện thiên lệch giới tính (``\textit{người đàn ông}'' áp đảo ``\textit{người phụ nữ}''), chưa phù hợp triển khai trực tiếp trên ảnh đa miền đời sống nếu chưa mở rộng dữ liệu.
+    \item \textbf{Giới hạn phương pháp:} Transformer 4 tầng (18,59M tham số trainable) vẫn dễ quá khớp sau epoch 2--4 trên tập nhỏ; bản Regularized 2 tầng (8,08M tham số) mới chạy thử 3 epoch trên CPU, chưa đánh giá hết 20 epoch trên GPU.
+    \item \textbf{Giới hạn đánh giá:} Chỉ số BLEU và CIDEr-D đo lường khớp $n$-gram bề mặt so với 5 câu tham chiếu, chưa đánh giá độ trôi chảy và tính chính xác ngữ nghĩa bằng khảo sát con người quy mô lớn.
 \end{itemize}
 
-\subsection{Thiên lệch Miền Dữ liệu và Đánh giá OOD Detector}
-Thống kê trên 13.478 câu huấn luyện của UIT-ViIC cho thấy mức độ lệch phân bố rất cao: từ ``\textit{tennis}'' xuất hiện tới \textbf{6.650 lần ($\approx 49\%$)} và ``\textit{bóng chày}'' xuất hiện \textbf{3.262 lần ($\approx 24\%$)}, trong khi các chủ thể đời thường như ``\textit{chó}'' chỉ có 166 lần và các khái niệm như chân dung hay xe máy không tồn tại trong 678 từ. Hệ quả là khi thử tải ảnh chân dung cá nhân hay ảnh chú chó ngoài bãi cỏ lên Web Demo, mô hình có xu hướng sinh câu tennis với xác suất token tự tin cao ($70,2\%\text{--}74,2\%$, hiện tượng \textit{Overconfident Hallucination}).
-
-Khi đánh giá \texttt{ResNetOODDetector} trên toàn bộ 231 ảnh Test UIT-ViIC, có 223/231 ảnh (96,5\%) chứa nhãn thể thao trong Top-5 ImageNet với \texttt{top10\_sim} trung vị \textbf{0,726} (ảnh \texttt{000000319731.jpg} đạt 0,791). Trong khi đó, thử nghiệm trên ảnh chú chó ngoài bãi cỏ và ảnh chân dung selfie đều cho \texttt{top10\_sim} thấp ($0,335$ và $0,348 < 0,42$) và không khớp nhãn thể thao, giúp Web Demo bật cảnh báo ngoài miền chính xác đồng thời chỉ ra đối tượng thực tế (\texttt{German shepherd} 23,9\%) mà ResNet-50 nhận diện được.
-
-\section{Kết luận và Hướng phát triển}
-Nhóm đã hoàn thành đầy đủ hệ thống sinh chú thích ảnh tiếng Việt từ khâu kiểm toán dữ liệu UIT-ViIC, cài đặt đối chứng Baseline Bahdanau LSTM và Proposed Pre-LN Transformer Decoder + Visual-PE, tự cài đặt độ đo BLEU/CIDEr-D khớp chuẩn quốc tế \texttt{pycocoevalcap}, đến Web Demo Gradio có cơ chế chặn lặp và cảnh báo ngoài miền. Kết quả thực nghiệm khẳng định Transformer vượt trội Baseline trên mọi cấu hình, đạt đỉnh \textbf{BLEU-4 = 40,75} (+5,33) và \textbf{CIDEr-D = 0,9513}.
-
-Trong hướng phát triển tiếp theo, nhóm đề xuất ba cải tiến trọng tâm: (1) huấn luyện đầy đủ trên GPU cấu hình Transformer 2 tầng chống quá khớp đã tích hợp sẵn (\texttt{8,08M} tham số trainable kèm Data Augmentation và Label Smoothing 0,1); (2) mở rộng ngữ liệu bằng cách gộp UIT-ViIC với bộ dữ liệu đa miền như KTVIC \citep{nguyen2021ktvic} để khắc phục thiên lệch từ vựng thể thao; và (3) thay thế đặc trưng ImageNet bằng các bộ mã hóa thị giác--ngôn ngữ tiền huấn luyện như CLIP hoặc mô hình VLM tiếng Việt.
-
-\section*{Giới hạn và Đạo đức}
-Mô hình hiện tại chỉ được huấn luyện từ đầu trong phạm vi từ điển 678 từ của UIT-ViIC nên không phù hợp áp dụng trực tiếp vào các tác vụ thực tế đòi hỏi mô tả đa miền (y tế, giao thông, ảnh đời sống tổng quát) nếu không có bước cảnh báo ngoài miền hoặc tiền huấn luyện đa miền. Ngoài ra, sự chênh lệch giới tính trong ngữ liệu thể thao (tần suất ``\textit{người đàn ông}'' cao hơn ``\textit{người phụ nữ}'') đôi khi làm mô hình dự đoán nhầm giới tính vận động viên.
-
-\section*{Phân công Đóng góp và Khai báo AI}
+\section*{Đóng góp của Thành viên}
 \begin{itemize}
-    \item \textbf{Nguyễn Đức Bình:} Chuẩn bị và làm sạch dữ liệu UIT-ViIC (\texttt{prepare\_uitviic.py}, \texttt{verify\_data.py}, \texttt{data\_stats.py}), \texttt{Vocabulary}/\texttt{Dataset}/\texttt{CollateFn}, phân tích lỗi tách từ \texttt{error\_analysis.py}, chọn bộ ảnh mẫu \texttt{select\_demo\_images.py} và chuẩn hóa ảnh upload \texttt{image\_utils.py}.
-    \item \textbf{Phạm Gia Bảo:} Xây dựng \texttt{CNNEncoder} (kèm cơ chế đóng băng \texttt{BatchNorm2d}), mô hình Baseline \texttt{BahdanauAttention + LSTMDecoder}, huấn luyện Baseline Frozen/Fine-tune, vẽ Attention và viết \texttt{predict\_baseline} phục vụ Demo/Compare.
-    \item \textbf{Nguyễn Hồng Anh (Nhóm trưởng):} Xây dựng \texttt{TransformerDecoderModel} (Pre-LN, Visual-PE, Beam Search, chặn lặp $n$-gram), pipeline huấn luyện \& Ablation (\texttt{train\_transformer.py}), tự cài đặt BLEU/CIDEr-D và \texttt{evaluate.py}, hoàn thiện \texttt{compare\_models.py}, Web Demo \texttt{demo.py} cùng \texttt{OOD Detector}, đồng bộ repo và tổng hợp báo cáo.
-    \item \textbf{Khai báo sử dụng công cụ AI:} Nhóm sử dụng trợ lý AI trong quá trình lập trình để hỗ trợ rà soát lỗi đồng bộ nhánh, viết khung kiểm thử tự động (\texttt{tests/*}), tối ưu giao diện Gradio (\texttt{demo.py}), gợi ý công cụ \texttt{utils/ood\_detector.py} và hỗ trợ định dạng LaTeX cho báo cáo. Toàn bộ mã nguồn, giả thiết thuật toán và kết quả thực nghiệm đều được các thành viên kiểm tra lại, chạy tái lập trực tiếp trên dữ liệu thật và chịu trách nhiệm hoàn toàn trong phần vấn đáp cá nhân.
+    \item \textbf{Nguyễn Đức Bình (24022269) — 33\%:} Chuẩn bị \& làm sạch UIT-ViIC (\texttt{prepare\_uitviic.py}, \texttt{verify\_data.py}, \texttt{data\_stats.py}), xây dựng \texttt{Vocabulary}/\texttt{Dataset}/\texttt{CollateFn}, tiền xử lý ảnh Demo (\texttt{image\_utils.py}), phân tích lỗi từ vựng (\texttt{error\_analysis.py}) và chọn 14 ảnh mẫu (\texttt{select\_demo\_images.py}).
+    \item \textbf{Phạm Gia Bảo (24022267) — 33\%:} Xây dựng \texttt{CNNEncoder} (đóng băng \texttt{BatchNorm2d}), mô hình Baseline \texttt{BahdanauAttention + LSTMDecoder}, huấn luyện Baseline Frozen/Fine-tune trên GPU, trực quan hóa Attention (\texttt{utils/visualizer.py}) và phân tích định tính (\texttt{baseline\_qualitative\_analysis.md}).
+    \item \textbf{Nguyễn Hồng Anh (24022255, Nhóm trưởng) — 34\%:} Cài đặt \texttt{TransformerDecoderModel} (Pre-LN, Visual-PE, Beam Search, GNMT, \texttt{no-rep}), pipeline \texttt{train\_transformer.py} \& Ablation, tự cài đặt BLEU/CIDEr-D (\texttt{evaluate.py}), \texttt{compare\_models.py}, Web Demo \texttt{demo.py} kèm \texttt{ResNetOODDetector}, GitHub và báo cáo.
+    \item \textbf{Công cụ AI:} Hỗ trợ viết unit test (\texttt{tests/*}), tối ưu giao diện \texttt{demo.py}, gợi ý \texttt{ood\_detector.py} và định dạng LaTeX. Mọi mã nguồn, thuật toán và kết quả thực nghiệm đều do nhóm kiểm tra, chạy trực tiếp và chịu trách nhiệm khi vấn đáp.
 \end{itemize}
 
 \bibliography{custom}
